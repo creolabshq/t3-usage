@@ -133,7 +133,7 @@ pub fn tile(readings: &[Reading]) -> Result<TrayIcon, ImageError> {
     let scale = (16.0 / width).min(1.0);
     let x = (16.0 - width * scale) / 2.0 - 0.5;
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" rx="3.8" fill="#3d3d43"/><g transform="translate({x} 0) scale({scale})">{body}</g></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" rx="3.8" fill="#3d3d43"/><g transform="translate({x} 0) scale({scale} 1)">{body}</g></svg>"##
     );
     let raster = |size| svg_rgba_with_options(svg.as_bytes(), &SvgRasterOptions::new(size));
     let (w, h, pixels) = raster(16)?;

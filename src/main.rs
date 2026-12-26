@@ -60,7 +60,8 @@ struct State {
     open_at_login: bool,
     closed_at: Option<Instant>,
     max_height: Option<f32>,
-    zoom: Cell<Option<f32>>,
+    text_scale: Cell<Option<f32>>,
+    zoom: Option<f32>,
     desktop: Option<Desktop>,
 }
 
@@ -238,9 +239,9 @@ impl State {
         let Some(Desktop { app, tray, .. }) = &self.desktop else {
             return;
         };
-        if let Some(max_height) = place(app, tray, self.zoom.get().unwrap_or(1.0), tx) {
-            self.max_height = Some(max_height);
-        }
+        let (zoom, max_height) = place(app, tray, self.text_scale.get().unwrap_or(1.0), tx);
+        self.zoom = Some(zoom);
+        self.max_height = max_height.or(self.max_height);
         tray.set_highlighted(true);
         app.open();
         self.request(Request::Refresh);
@@ -288,10 +289,12 @@ fn display_at(x: i32, y: i32) -> Option<rune::Display> {
 }
 
 #[cfg(target_os = "macos")]
-fn place(app: &AppHandle<State>, tray: &Tray, _: f32, _: &mut Tx) -> Option<f32> {
-    let (position, max_height) = below(tray)?;
-    app.set_position(position);
-    Some(max_height)
+fn place(app: &AppHandle<State>, tray: &Tray, _: f32, _: &mut Tx) -> (f32, Option<f32>) {
+    let below = below(tray);
+    if let Some((position, _)) = below {
+        app.set_position(position);
+    }
+    (1.0, below.map(|(_, max_height)| max_height))
 }
 
 #[cfg(target_os = "macos")]
@@ -315,21 +318,29 @@ fn below(tray: &Tray) -> Option<((i32, i32), f32)> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn place(app: &AppHandle<State>, tray: &Tray, zoom: f32, tx: &mut Tx) -> Option<f32> {
+fn place(app: &AppHandle<State>, tray: &Tray, text_scale: f32, tx: &mut Tx) -> (f32, Option<f32>) {
+    let found = tray.rect().and_then(|[x, y, w, h]| {
+        let display = display_at(x + w / 2, y + h / 2)?;
+        Some(([x, y, w, h], display))
+    });
+    let Some((icon, display)) = found else {
+        tx.set_window_size_limits(Some((panel::WIDTH, 0.0)), Some((panel::WIDTH, f32::MAX)));
+        return (1.0, None);
+    };
+    let (placement, anchor, room, zoom) = beside(icon, &display, display.work_area(), text_scale);
     let width = panel::WIDTH * zoom;
-    tx.set_window_size_limits(Some((width, 0.0)), Some((width, f32::MAX)));
-    let [x, y, w, h] = tray.rect()?;
-    let display = display_at(x + w / 2, y + h / 2)?;
-    let (placement, anchor, room) = beside([x, y, w, h], &display, display.work_area(), width);
-    if zoom != 1.0 {
-        tx.set_window_size_limits(Some((width, room)), Some((width, room)));
-    }
+    let (low, high) = if zoom == 1.0 {
+        (0.0, f32::MAX)
+    } else {
+        (room, room)
+    };
+    tx.set_window_size_limits(Some((width, low)), Some((width, high)));
     tx.set_resize_anchor(anchor);
     app.place(
         display.id.map_or(DisplayTarget::Primary, DisplayTarget::Id),
         placement,
     );
-    Some(room / zoom)
+    (zoom, Some(room / zoom))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -337,8 +348,8 @@ fn beside(
     icon: [i32; 4],
     display: &rune::Display,
     ((area_x, area_y), (area_width, area_height)): ((i32, i32), (u32, u32)),
-    width: f32,
-) -> (OverlayPlacement, ResizeAnchor, f32) {
+    text_scale: f32,
+) -> (OverlayPlacement, ResizeAnchor, f32, f32) {
     let (left, top) = display.position;
     let points = |pixels: i32| (f64::from(pixels) / display.scale) as f32;
     let [x, y, w, h] = [icon[0] - left, icon[1] - top, icon[2], icon[3]].map(points);
@@ -346,17 +357,19 @@ fn beside(
     let [aw, ah, sw, sh] = [area_width, area_height, display.size.0, display.size.1]
         .map(|pixels| points(pixels as i32));
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let zoom = text_scale.min((aw - 2.0 * GAP) / panel::WIDTH);
+    let width = panel::WIDTH * zoom;
     let across = (cx - width / 2.0).min(ax + aw - width - GAP).max(ax + GAP);
     let (ceiling, floor) = (ay + GAP, ay + ah - GAP);
     let edges = [
-        (cy, ScreenEdge::Top),
-        (sh - cy, ScreenEdge::Bottom),
-        (cx, ScreenEdge::Left),
-        (sw - cx, ScreenEdge::Right),
+        (ay, cy, ScreenEdge::Top),
+        (sh - ay - ah, sh - cy, ScreenEdge::Bottom),
+        (ax, cx, ScreenEdge::Left),
+        (sw - ax - aw, sw - cx, ScreenEdge::Right),
     ];
-    let (_, edge) = edges
+    let (.., edge) = edges
         .into_iter()
-        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)))
         .expect("a display has four edges");
     let (margin, align, inset, room) = match edge {
         ScreenEdge::Top => {
@@ -390,7 +403,7 @@ fn beside(
         align,
         inset,
     };
-    (placement, anchor, room)
+    (placement, anchor, room, zoom)
 }
 
 fn set_open_at_login(enabled: bool) {
@@ -544,15 +557,16 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_panel_opens_beside_the_taskbar_on_any_edge() {
-        let display = rune::Display {
+        let display = |width, height| rune::Display {
             id: None,
             name: None,
             position: (0, 0),
-            size: (3840, 2160),
+            size: (width, height),
             scale: 2.0,
             primary: true,
         };
-        let open = |x, y, area| beside([x, y, 64, 64], &display, area, panel::WIDTH);
+        let big = display(3840, 2160);
+        let open = |x, y, area| beside([x, y, 64, 64], &big, area, 1.0);
         let edge = |edge, margin, align, inset| OverlayPlacement::Edge {
             edge,
             margin,
@@ -561,30 +575,31 @@ mod tests {
         };
         let (start, end) = (Align::Start, Align::End);
         let (top, bottom) = (ResizeAnchor::TopLeft, ResizeAnchor::BottomLeft);
+        let below = edge(ScreenEdge::Bottom, 60.0, start, 1549.0);
 
-        let below = open(3500, 2080, ((0, 0), (3840, 2064)));
+        let taskbar = ((0, 0), (3840, 2064));
+        assert_eq!(open(3500, 2080, taskbar), (below, bottom, 1008.0, 1.0));
+        let flyout = open(3700, 1700, taskbar);
+        let above_flyout = edge(ScreenEdge::Bottom, 242.0, start, 1549.0);
+        assert_eq!(flyout, (above_flyout, bottom, 826.0, 1.0));
+        let above = edge(ScreenEdge::Top, 60.0, start, 1549.0);
         assert_eq!(
-            below,
-            (
-                edge(ScreenEdge::Bottom, 60.0, start, 1549.0),
-                bottom,
-                1008.0
-            )
+            open(3500, 16, ((0, 96), (3840, 2064))),
+            (above, top, 1008.0, 1.0)
         );
-        let above = open(3500, 16, ((0, 96), (3840, 2064)));
+        let left = edge(ScreenEdge::Left, 74.0, end, 12.0);
         assert_eq!(
-            above,
-            (edge(ScreenEdge::Top, 60.0, start, 1549.0), top, 1008.0)
+            open(30, 1900, ((124, 0), (3716, 2160))),
+            (left, bottom, 1056.0, 1.0)
         );
-        let left = open(30, 1900, ((124, 0), (3716, 2160)));
+        let right = edge(ScreenEdge::Right, 74.0, end, 12.0);
         assert_eq!(
-            left,
-            (edge(ScreenEdge::Left, 74.0, end, 12.0), bottom, 1056.0)
+            open(3780, 1900, ((0, 0), (3716, 2160))),
+            (right, bottom, 1056.0, 1.0)
         );
-        let right = open(3780, 1900, ((0, 0), (3716, 2160)));
-        assert_eq!(
-            right,
-            (edge(ScreenEdge::Right, 74.0, end, 12.0), bottom, 1056.0)
-        );
+
+        let small = display(1366, 768);
+        let (.., zoom) = beside([1300, 690, 40, 40], &small, ((0, 0), (1366, 672)), 2.25);
+        assert_eq!(zoom, (683.0 - 24.0) / panel::WIDTH);
     }
 }

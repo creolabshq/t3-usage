@@ -91,13 +91,14 @@ impl Theme {
 }
 
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
-    let zoom = if cfg!(target_os = "macos") {
+    let text_scale = if cfg!(target_os = "macos") {
         1.0
     } else {
         cx.system_text_scale()
     };
+    state.text_scale.set(Some(text_scale));
+    let zoom = state.zoom.unwrap_or(text_scale);
     cx.zoom(zoom);
-    state.zoom.set(Some(zoom));
     let theme = Theme::new(state.scheme.is_dark(cx.system_dark()));
     let now = cx.unix_ms();
     cx.wake_at_unix(now + MINUTE);
