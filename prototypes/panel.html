@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>t3-usage</title>
+<style>
+:where(:root){color-scheme:light dark}
+body{margin:0;font:14px/1.45 var(--font-sans,system-ui,sans-serif);color:var(--foreground,CanvasText)}
+button,input{font:inherit;color:inherit}
+svg{display:block;flex:none}
+.sprite{position:absolute;width:0;height:0}
+.mark{fill:currentColor}
+
+.board{display:grid;grid-template-columns:minmax(0,1fr) 392px;gap:32px;align-items:start}
+.controls{display:grid;gap:24px;color:var(--muted-foreground,color-mix(in srgb,CanvasText 65%,transparent));font-size:13px}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+legend,h2{padding:0;margin:0 0 8px;font-size:13px;font-weight:400}
+.choice{display:flex;flex-wrap:wrap;gap:6px}
+.choice label{position:relative}
+.choice input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.choice span{display:block;padding:5px 11px;border-radius:7px;box-shadow:inset 0 0 0 1px var(--border,color-mix(in srgb,CanvasText 16%,transparent))}
+.choice input:checked+span{background:var(--foreground,CanvasText);color:var(--background,Canvas);box-shadow:none}
+.choice input:focus-visible+span{outline:2px solid var(--ring,Highlight);outline-offset:2px}
+.states{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+.states li{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:34px}
+.chip{padding:0 9px;border-radius:8px;background:var(--w1)}
+.chip.linux{background:#111113}
+.chip>span{display:flex;align-items:center;gap:14px;height:34px}
+
+.dark{--ink:#f2f2f4;--ink-2:rgb(242 242 244/.66);--track:rgb(242 242 244/.14);--line:rgb(255 255 255/.1);--hover:rgb(255 255 255/.1);--short:#ffb340;--out:#ff776b;--claude:#e98665;--codex:#9797fe;--antigravity:#61a3fe;--knock:#1d2b40;color:var(--ink)}
+.light{--ink:#1b1b1d;--ink-2:rgb(27 27 29/.68);--track:rgb(27 27 29/.13);--line:rgb(0 0 0/.1);--hover:rgb(0 0 0/.07);--short:#b86200;--out:#c92324;--claude:#aa4c2d;--codex:#6054d5;--antigravity:#1665c8;--knock:#fff;color:var(--ink)}
+.mac{--face:-apple-system,system-ui,sans-serif}
+.win{--face:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+.linux{--face:"Adwaita Sans","Ubuntu Sans",Cantarell,Inter,system-ui,sans-serif}
+.mac.dark{--w1:#16243a;--w2:#22395a;--w3:#2f5273;--w4:#54798f}
+.mac.light{--w1:#dfe8ec;--w2:#bcd0d8;--w3:#93b3bf;--w4:#658c9b}
+.win.dark{--w1:#0b1526;--w2:#103056;--w3:#16538f;--w4:#2b7cc0}
+.win.light{--w1:#e3edf6;--w2:#c4dcf0;--w3:#98c1e6;--w4:#5c9bd1}
+.linux.dark{--w1:#230f1f;--w2:#451738;--w3:#772a4a;--w4:#b84a3a}
+.linux.light{--w1:#f2e6e1;--w2:#e6c7ba;--w3:#d5957f;--w4:#a55565}
+
+.scene{position:relative;height:788px;overflow:hidden;border-radius:var(--radius,10px);font:13px/1.3 var(--face);-webkit-font-smoothing:antialiased;background:var(--w1);user-select:none;-webkit-user-select:none}
+.wall{position:absolute;inset:0;width:100%;height:100%}
+.system{position:absolute;inset-inline:0;display:flex;align-items:center;justify-content:flex-end;font-variant-numeric:tabular-nums}
+.mac .system{top:0;height:30px;gap:14px;padding-right:14px;font-weight:500}
+.linux .system{top:0;height:32px;gap:8px;padding-right:8px;background:#111113;color:#f2f2f4}
+.win .system{bottom:0;height:48px;gap:4px;padding-right:12px;background:rgb(32 32 34/.9);font-size:12px;box-shadow:inset 0 1px rgb(255 255 255/.07)}
+.win.light .system{background:rgb(243 243 245/.9);box-shadow:inset 0 1px rgb(0 0 0/.07)}
+.glyph{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.pill{display:flex;align-items:center;gap:9px;padding:0 10px;height:32px}
+.clock{text-align:right;line-height:1.35}
+
+.item{display:flex;align-items:center;border:0;background:none;padding:0;cursor:pointer}
+.item:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.mac .item{height:22px;border-radius:11px;padding:0 8px;margin-right:-2px}
+.mac .item[aria-expanded=true]{background:rgb(255 255 255/.22)}
+.mac.light .item[aria-expanded=true]{background:rgb(0 0 0/.12)}
+.win .item{width:34px;height:40px;justify-content:center;border-radius:4px}
+.win .item[aria-expanded=true]{background:var(--hover)}
+.linux .item{width:34px;height:26px;justify-content:center;border-radius:13px}
+.linux .item[aria-expanded=true]{background:rgb(255 255 255/.18)}
+.strip{display:flex;align-items:center;gap:11px;font:500 13px/1 -apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.strip span{display:flex;align-items:center;gap:4px;height:17px}
+.strip .short{padding:0 6px;border-radius:9px;box-shadow:inset 0 0 0 1.25px currentColor}
+.strip .out{padding:0 6px;border-radius:9px;background:var(--ink);color:var(--knock)}
+.idle{opacity:.45}
+
+.panel{position:absolute;width:360px;max-width:calc(100% - 16px);box-sizing:border-box;-webkit-backdrop-filter:blur(36px) saturate(1.7);backdrop-filter:blur(36px) saturate(1.7)}
+.mac .panel{top:36px;right:10px;border-radius:16px;background:rgb(36 37 41/.84);box-shadow:0 0 0 .5px rgb(0 0 0/.6),inset 0 0 0 .5px rgb(255 255 255/.2),0 16px 44px rgb(0 0 0/.38)}
+.mac.light .panel{background:rgb(247 247 249/.88);box-shadow:0 0 0 .5px rgb(0 0 0/.16),inset 0 0 0 .5px rgb(255 255 255/.7),0 16px 44px rgb(0 0 0/.2)}
+.win .panel{bottom:60px;right:12px;border-radius:8px;background:rgb(43 43 45/.92);box-shadow:0 0 0 1px rgb(0 0 0/.3),inset 0 0 0 1px rgb(255 255 255/.07),0 8px 20px rgb(0 0 0/.32)}
+.win.light .panel{background:rgb(249 249 250/.93);box-shadow:0 0 0 1px rgb(0 0 0/.09),0 8px 20px rgb(0 0 0/.16)}
+.linux .panel{top:38px;right:8px;border-radius:15px;background:#36363a;box-shadow:0 0 0 1px rgb(0 0 0/.35),inset 0 0 0 1px rgb(255 255 255/.06),0 6px 20px rgb(0 0 0/.3)}
+.linux.light .panel{background:#fff;box-shadow:0 0 0 1px rgb(0 0 0/.08),0 6px 20px rgb(0 0 0/.18)}
+
+.panel h3,.panel p{margin:0}
+.panel small{font-size:12px;color:var(--ink-2)}
+.panel b{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
+.accounts{display:grid;gap:36px;padding:22px 20px 24px}
+.accounts section{display:grid;gap:20px}
+.accounts h3{display:flex;align-items:center;gap:8px;margin-bottom:-6px;font-size:14px;font-weight:600}
+.accounts h3 small{margin-left:auto;font-weight:400}
+.limit>p{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
+.limit .value{margin-left:auto;white-space:nowrap}
+.bar{height:5px;border-radius:3px;background:var(--track);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:3px;background:var(--ink);opacity:.62}
+.bar.none{background:none}
+.stale .bar{opacity:.5}
+.short .bar i{background:var(--short);opacity:1}
+.split{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:12px 4px}
+.split p{margin-top:8px;font-size:12px;color:var(--ink-2)}
+.split p+p{margin-top:2px}
+.split span{white-space:nowrap}
+.split .note{color:var(--ink)}
+.split b{margin-right:3px;font-size:12px;color:var(--ink)}
+.limit .out b{color:var(--out)}
+
+.closed{display:grid;grid-template-columns:1fr auto;column-gap:12px;align-items:center;padding:18px 20px;border-bottom:1px solid var(--line)}
+.closed h3{font-size:14px;font-weight:600}
+.closed p{margin-top:2px;font-size:12px;color:var(--ink-2)}
+.open{grid-area:1/2/3;border:0;border-radius:6px;padding:6px 12px;font-weight:500;background:var(--ink);color:#1b1b1d;cursor:pointer}
+.light .open{color:#fff}
+.foot{display:flex;align-items:center;justify-content:space-between;height:44px;padding:0 14px 0 20px;border-top:1px solid var(--line)}
+.more{display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:none;color:var(--ink-2);cursor:pointer}
+.more:hover,.more[aria-expanded=true]{background:var(--hover);color:var(--ink)}
+.more:focus-visible,.open:focus-visible,.menu button:focus-visible{outline:2px solid var(--ink);outline-offset:-1px}
+
+.menu{position:absolute;right:14px;bottom:42px;z-index:1;min-width:182px;padding:5px;border-radius:10px;background:#323338;box-shadow:0 0 0 .5px rgb(0 0 0/.6),inset 0 0 0 .5px rgb(255 255 255/.16),0 10px 30px rgb(0 0 0/.4)}
+.light .menu{background:#fdfdfe;box-shadow:0 0 0 .5px rgb(0 0 0/.18),0 10px 30px rgb(0 0 0/.2)}
+.menu button{display:block;position:relative;width:100%;padding:5px 10px 5px 26px;border:0;border-radius:5px;background:none;text-align:left}
+.menu button:hover{background:var(--hover)}
+.menu .glyph{position:absolute;left:7px;top:6px}
+.menu hr{margin:5px 10px;border:0;border-top:1px solid var(--line)}
+
+@media (max-width:700px){
+.board{grid-template-columns:minmax(0,1fr)}
+.system>.glyph{display:none}
+}
+</style>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+<symbol id="claude" viewBox="0 0 24 24"><path d="m4.7 16 4.7-2.7.1-.2v-.2H5.6l-2.3-.2H1l-.6-.2-.5-.7v-.4l.5-.3h.7l1.5.2 2.3.1 1.7.1 2.4.3h.4v-.2l-.2-.2L7 9.8 4.4 8.1l-1.3-1-.7-.4-.4-.5-.2-1 .7-.7h.9l.2.1.9.7 1.9 1.5 2.5 1.8.4.3h.1v-.2l-.1-.2L7.9 6 6.5 3.5l-.7-1-.2-.6V1l.7-1 .4-.1 1 .1.4.4.6 1.4 1 2.2 1.6 3 .4 1 .3.8v.3h.2V9l.2-1.7.2-2 .2-2.8.1-.7.4-1 .7-.4.6.2.5.7v.5l-.4 1.8-.5 3-.4 1.9h.2l.3-.3 1-1.3 1.6-2 .7-.9.9-.9.5-.4h1l.8 1.1-.3 1.2-1 1.3-1 1.2-1.2 1.7-.8 1.3v.1h.3l2.8-.6 1.6-.3 1.8-.3.8.4.1.4-.3.8-2 .5-2.3.5-3.4.8 1.5.2h2.3l3 .3.8.5.5.6v.5l-1.3.6-1.6-.4-3.9-.9L16 14h-.2v.1l1.1 1 2 1.9 2.6 2.3v.6l-.2.5h-.4l-2.2-1.7-.8-.8-2-1.6v.2l.4.6 2.3 3.5.1 1.1-.2.4-.6.2-.6-.1-1.4-2-1.4-2.1-1.2-2-.1.1-.7 7.2-.3.4-.7.3-.6-.5-.3-.7.3-1.5.4-2 .3-1.4.3-2 .1-.6h-.1l-1.5 2-2.1 3L6.4 22l-.4.1-.7-.3v-.7l.5-.6 2.4-3 1.4-2 1-1v-.2h-.1L4 18.6l-1.1.1-.5-.4v-.8l.3-.2z"/></symbol>
+<symbol id="codex" viewBox="0 0 24 24"><path d="M8 .5a6 6 0 0 1 3.1-.5q2.1.3 3.6 1.7h.1a6 6 0 0 1 4 .4h.1l.2.1a6 6 0 0 1 3.3 5.4l-.2 1.6v.2a6 6 0 0 1 1.7 2.8 6 6 0 0 1-1.2 5.2l-.2.2a6 6 0 0 1-3 1.9l-1 2a6 6 0 0 1-5 2.5 6 6 0 0 1-4.2-1.7h-.1l-1.6.1a6 6 0 0 1-2.6-.6A6 6 0 0 1 2.8 20l-.5-.8-.5-1.3a6 6 0 0 1 0-3v-.1a6 6 0 0 1-1.5-2.3L0 11l.2-2.1a6 6 0 0 1 4.2-4.3h.1a6 6 0 0 1 1.1-2.2A6 6 0 0 1 8.1.5m-.7 7.8a.8.8 0 0 0-1.5.8l1.7 3L5.8 15a.8.8 0 0 0 1.5.8l2-3.2a1 1 0 0 0 0-.9zm5.4 6.2a.8.8 0 0 0 0 1.7h4.9a.8.8 0 0 0 0-1.7z"/></symbol>
+<symbol id="antigravity" viewBox="0 0 24 24"><path d="M21.8 22.6c1.3 1 3.3.3 1.5-1.5C17.7 15.7 18.9 1 12 1 5.2 1 6.3 15.7.8 21.1c-2 2 .2 2.5 1.5 1.5C7.5 19.1 7.2 13 12 13c4.9 0 4.6 6.2 9.8 9.7"/></symbol>
+</svg>
+
+<div class="board">
+  <form class="controls" onsubmit="return false">
+    <fieldset><legend>System</legend><div class="choice">
+      <label><input type="radio" name="os" value="mac" checked><span>macOS</span></label>
+      <label><input type="radio" name="os" value="win"><span>Windows</span></label>
+      <label><input type="radio" name="os" value="linux"><span>Linux</span></label>
+    </div></fieldset>
+    <fieldset><legend>Theme</legend><div class="choice">
+      <label><input type="radio" name="theme" value="dark" checked><span>Dark</span></label>
+      <label><input type="radio" name="theme" value="light"><span>Light</span></label>
+    </div></fieldset>
+    <fieldset><legend>Data</legend><div class="choice">
+      <label><input type="radio" name="data" value="normal" checked><span>Normal (sample)</span></label>
+      <label><input type="radio" name="data" value="closed"><span>T3 Code closed</span></label>
+      <label><input type="radio" name="data" value="busy"><span>Busy week (sample)</span></label>
+    </div></fieldset>
+    <div><h2>Icon states</h2><ul class="states"></ul></div>
+  </form>
+  <div id="scene"></div>
+</div>
+
+<script>
+const HOUR = 60, DAY = 24 * HOUR, WEEK = 7 * DAY, SESSION = 5 * HOUR;
+
+const normal = [
+  { id: "claude", name: "Claude", limits: [["Session", SESSION, [88, 140], null], ["Weekly", WEEK, [64, 3000], [85, 5200]], ["Fable", WEEK, [90, 3000], [97, 5200]]] },
+  { id: "codex", name: "Codex", limits: [["Weekly", WEEK, [92, 8800]]] },
+  { id: "antigravity", name: "Antigravity", limits: [["Session", SESSION, [80, 170]], ["Weekly", WEEK, [88, 6900]], ["Claude and GPT", WEEK, [100]]] },
+];
+const busy = [
+  { ...normal[0], limits: [["Session", SESSION, [0, 1988], [72, 191]], ["Weekly", WEEK, [0, 1988], [38, 7140]], ["Fable", WEEK, [58, 1988], [66, 7140]]] },
+  { ...normal[1], limits: [["Weekly", WEEK, [0, 1900]]] },
+  { ...normal[2], limits: [["Session", SESSION, [64, 160]], ["Weekly", WEEK, [81, 7238]], ["Claude and GPT", WEEK, [100]]] },
+];
+const scenarios = { normal, busy, closed: normal };
+const sideLimits = ["Fable", "Claude and GPT"];
+
+const span = (minutes) => {
+  const days = Math.floor(minutes / DAY), hours = Math.floor((minutes % DAY) / HOUR), rest = Math.round(minutes % HOUR);
+  return (days ? [[days, "d"], [hours, "h"]] : [[hours, "h"], [rest, "m"]]).filter(([amount]) => amount).map((part) => part.join("")).join(" ");
+};
+const grade = (left, timeLeft) => (left <= 10 && left < timeLeft ? "out" : timeLeft - left >= 10 ? "short" : "ok");
+const read = (length, left, resets) => {
+  const timeLeft = resets ? Math.min((resets / length) * 100, 100) : 0, severity = grade(left, timeLeft);
+  const reset = resets ? `${severity === "out" ? "back" : "resets"} in ${span(resets)}` : "not used yet";
+  return { left, timeLeft, severity, reset, lasts: ((length - resets) * left) / (100 - left) };
+};
+const average = (list, key) => list.reduce((sum, item) => sum + item[key], 0) / list.length;
+const pool = ([label, length, ...accounts]) => {
+  const parts = accounts.map((account) => account && read(length, ...account)), known = parts.filter(Boolean);
+  const left = Math.round(average(known, "left"));
+  return { label, parts, left, severity: grade(left, average(known, "timeLeft")) };
+};
+const inBar = ({ id, name, limits }) =>
+  ({ id, name, ...limits.filter(([label]) => !sideLimits.includes(label)).map(pool).sort((a, b) => a.left - b.left)[0] });
+
+const mark = (id, size) => `<svg class="mark" width="${size}" height="${size}" aria-hidden="true"><use href="#${id}"/></svg>`;
+const glyph = (path, size = 16) => `<svg class="glyph" width="${size}" height="${size}" viewBox="0 0 16 16" aria-hidden="true">${path}</svg>`;
+const wifi = `<path d="M1.5 6a9.2 9.2 0 0 1 13 0M4 8.7a5.7 5.7 0 0 1 8 0M6.4 11.2a2.3 2.3 0 0 1 3.2 0"/>`;
+const speaker = `<path d="M2 6.2h2.3L7.6 3.5v9L4.3 9.8H2zM10 6a3 3 0 0 1 0 4M12 4a6 6 0 0 1 0 8"/>`;
+const battery = `<rect x="1" y="4.5" width="12" height="7" rx="2"/><path d="M15 7v2M3.4 8h6.4" stroke-width="2.4"/>`;
+const switches = `<rect x="1.5" y="2.5" width="13" height="4.6" rx="2.3"/><rect x="1.5" y="9" width="13" height="4.6" rx="2.3"/><path d="M4 4.8h.01M12 11.3h.01" stroke-width="2.6"/>`;
+const power = `<path d="M8 1.8v5.4M4.6 4a5.4 5.4 0 1 0 6.8 0"/>`;
+const chevron = `<path d="m4 10 4-4 4 4"/>`;
+const tick = `<path d="m3.5 8.5 3 3 6-7"/>`;
+const dots = `<path d="M3 8h.01M8 8h.01M13 8h.01" stroke-width="2.6"/>`;
+
+const strip = (list) => `<span class="strip">${list.map(({ id, left, severity }) => `<span class="${severity}">${mark(id, 13)}${left}</span>`).join("")}</span>`;
+const levels = (list, size, tile) => `<svg width="${size}" height="${size}" viewBox="0 0 16 16" aria-hidden="true">${tile ? `<rect width="16" height="16" rx="3.8" fill="#3d3d43"/>` : ""}${list.map(({ left, severity }, i) => {
+  const height = Math.max(left / 10, 2.5), x = 2.5 + i * 4;
+  const fill = !tile ? "currentColor" : { ok: "#fff", short: "#ffb340", out: "#ff776b" }[severity];
+  return `<rect x="${x}" y="3" width="3" height="10" rx=".8" fill="${tile ? "#fff" : "currentColor"}" opacity=".22"/><rect x="${x}" y="${13 - height}" width="3" height="${height}" rx=".8" fill="${fill}"/>`;
+}).join("")}</svg>`;
+
+const systems = {
+  mac: (item) => `${item}${glyph(wifi, 17)}${glyph(switches)}<span>Sat 26 Dec&ensp;10:00</span>`,
+  win: (item) => `<span class="pill">${glyph(chevron)}</span>${item}<span class="pill">${glyph(wifi)}${glyph(speaker)}${glyph(battery)}</span><span class="clock">10:00<br>26/12/2026</span>`,
+  linux: (item) => `${item}<span class="pill">${glyph(wifi)}${glyph(speaker)}${glyph(power)}</span>`,
+};
+
+const limit = (row) => {
+  const { label, parts, left, severity } = pool(row), split = parts.length > 1;
+  const segment = (part, i) => part ? `<div class="${part.severity}">
+      <div class="bar" role="meter" aria-label="${label}${split ? `, subscription ${i + 1} of ${parts.length}` : ""}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${part.left}" aria-valuetext="${part.left}% left, ${part.reset}"><i style="width:${part.left}%"></i></div>
+      ${split ? `<p><b>${part.left}%</b> <span>${part.reset}</span></p>` : ""}${part.severity === "short" ? `<p class="note">Runs out in about ${span(part.lasts)}${split ? "" : " at this pace"}</p>` : ""}
+    </div>` : `<div><div class="bar none"></div><p>Not reported</p></div>`;
+  return `<div class="limit"><p class="${severity}"><span>${label}</span>${split ? "" : `<small>${parts[0].reset}</small>`}<span class="value"><b>${left}%</b> <small>left</small></span></p>
+    <div class="split">${parts.map(segment).join("")}</div></div>`;
+};
+const account = ({ id, name, limits }) => {
+  const subscriptions = limits[0].length - 2;
+  return `<section><h3 style="color:var(--${id})">${mark(id, 16)}${name}${subscriptions > 1 ? `<small>${subscriptions} subscriptions</small>` : ""}</h3>${limits.map(limit).join("")}</section>`;
+};
+
+const form = document.querySelector("form");
+const scene = document.querySelector("#scene");
+const view = { open: true, menu: false, percentages: true, login: true };
+
+const render = () => {
+  const { os, theme, data } = Object.fromEntries(new FormData(form));
+  const bar = scenarios[data].map(inBar), closed = data === "closed";
+  const summary = bar.map(({ name, left }) => `${name} ${left}%`).join(", ");
+  const icon = os !== "mac" ? levels(bar, 16, true) : view.percentages ? strip(bar) : levels(bar, 17);
+  const item = `<button type="button" class="item" data-act="open" aria-expanded="${view.open}" aria-label="t3-usage: ${summary}" title="${summary}"><span class="${closed ? "idle" : ""}">${icon}</span></button>`;
+  const check = (act, label) => `<button type="button" aria-pressed="${view[act]}" data-act="${act}">${view[act] ? glyph(tick, 14) : ""}${label}</button>`;
+  scene.className = `scene ${os} ${theme}`;
+  scene.innerHTML = `<svg class="wall" viewBox="0 0 392 788" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><circle cx="300" cy="860" r="500" fill="var(--w2)"/><circle cx="300" cy="860" r="360" fill="var(--w3)"/><circle cx="300" cy="860" r="220" fill="var(--w4)"/></svg>
+  <div class="system">${systems[os](item)}</div>
+  ${view.open ? `<div class="panel" role="dialog" aria-label="t3-usage">
+    ${closed ? `<div class="closed"><h3>T3 Code isn’t running</h3><p>Open it to update.</p><button type="button" class="open">Open T3 Code</button></div>` : ""}
+    <div class="accounts ${closed ? "stale" : ""}">${scenarios[data].map(account).join("")}</div>
+    <div class="foot"><small>Checked ${closed ? "3h" : "5m"} ago</small><button type="button" class="more" data-act="menu" aria-label="Settings" aria-expanded="${view.menu}">${glyph(dots)}</button></div>
+    ${view.menu ? `<div class="menu">${os === "mac" ? check("percentages", "Show percentages") : ""}${check("login", "Open at login")}<hr><button type="button" data-act="menu">Open T3 Code</button><button type="button" data-act="open">Quit t3-usage</button></div>` : ""}
+  </div>` : ""}`;
+
+  const healthy = normal.map(inBar), short = [inBar(busy[0]), healthy[1], healthy[2]], out = [healthy[0], inBar(busy[1]), healthy[2]];
+  document.querySelector(".states").innerHTML = [["All good", healthy], ["Won’t last", short], ["Used up", out], ["T3 Code closed", healthy, "idle"]].map(([label, list, state = ""]) =>
+    `<li>${label}<span class="chip ${os} ${theme}"><span class="${state}">${os === "mac" ? strip(list) : levels(list, 16, true) + levels(list, 28, true)}</span></span></li>`).join("");
+};
+
+form.addEventListener("input", render);
+const toggle = (act) => {
+  if (act === "open") view.menu = false;
+  view[act] = !view[act];
+  render();
+  scene.querySelector(`[data-act=${act}]`).focus();
+};
+scene.addEventListener("click", ({ target }) => {
+  if (target.closest(".open")) {
+    form.elements.data.value = "normal";
+    return render();
+  }
+  const act = target.closest("[data-act]")?.dataset.act ?? (view.menu && "menu");
+  if (act) toggle(act);
+});
+scene.addEventListener("keydown", ({ key }) => {
+  if (key === "Escape" && view.open) toggle(view.menu ? "menu" : "open");
+});
+const scheme = getComputedStyle(document.documentElement).colorScheme;
+if (scheme === "light" || (scheme !== "dark" && matchMedia("(prefers-color-scheme: light)").matches)) form.elements.theme.value = "light";
+render();
+</script>
+</body>
+</html>
