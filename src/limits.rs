@@ -76,6 +76,9 @@ pub fn read() -> Result<Vec<Account>, Failure> {
 }
 
 fn report(command: &Path) -> Result<Vec<Account>, Failure> {
+    if !command.is_file() {
+        return Err(Failure::NotInstalled);
+    }
     let output = run(Command::new(command).args(["usage", "limits"]), DEADLINE);
     let output = output.map_err(|error| match error.kind() {
         ErrorKind::NotFound => Failure::NotInstalled,
@@ -184,6 +187,12 @@ mod tests {
         let mut command = Command::new(hang[0]);
         let error = run(command.args(&hang[1..]), Duration::from_millis(50)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn a_missing_command_is_not_installed() {
+        let missing = report(Path::new("missing/.t3/bin/t3.cmd"));
+        assert_eq!(missing.err(), Some(Failure::NotInstalled));
     }
 
     #[test]

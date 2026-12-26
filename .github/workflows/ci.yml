@@ -42,9 +42,10 @@ jobs:
           cargo build --locked --features devtools
           app=target/debug/t3-usage
           mkdir scenes
+          scenes=$($app --list-scenes)
           echo '[{"t":0.1,"type":"tap","key":"settings"}]' > menu.json
           for theme in light dark; do
-            for scene in $($app --list-scenes); do
+            for scene in $scenes; do
               $app --snap "scenes/$scene-$theme.png" --scene "$scene" --theme "$theme" --size 387x1100
             done
             $app --snap "scenes/menu-$theme.png" --script menu.json --scene busy --theme "$theme" --size 387x1100
@@ -73,7 +74,8 @@ jobs:
           cargo build --locked --features devtools
           app=target/debug/t3-usage.exe
           mkdir scenes
-          for scene in $($app --list-scenes); do
+          scenes=$($app --list-scenes)
+          for scene in $scenes; do
             for theme in light dark; do
               $app --snap "scenes/$scene-$theme.png" --scene "$scene" --theme "$theme" --size 359x1100
             done
