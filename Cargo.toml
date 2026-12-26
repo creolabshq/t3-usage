@@ -18,6 +18,11 @@ rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
 default-features = false
 features = ["accessibility", "desktop-shell", "json", "svg-text"]
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["cpu-boot", "dbus", "x11"] }
+rune-x11 = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune-xkb = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["aat", "metal-backend"] }
 rune-objc = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["app-kit"] }
