@@ -10,12 +10,15 @@ devtools = ["rune/devtools", "rune/png"]
 
 [dependencies]
 rune-json = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
-rune-objc = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["app-kit"] }
-rune-shell = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false }
 rune-time = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 
 [dependencies.rune]
 git = "https://github.com/anomalyco/rune"
 rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
 default-features = false
-features = ["aat", "accessibility", "desktop-shell", "json", "metal-backend", "svg-text"]
+features = ["accessibility", "desktop-shell", "json", "svg-text"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["aat", "metal-backend"] }
+rune-objc = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["app-kit"] }
+rune-shell = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false }

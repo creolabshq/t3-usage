@@ -2,6 +2,7 @@
 
 mod brand;
 mod limits;
+#[cfg(target_os = "macos")]
 mod menu_bar;
 mod panel;
 mod sample;
@@ -235,9 +236,15 @@ impl State {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn set_icon(tray: &Tray, readings: &[Reading], percentages: bool) -> Result<(), Box<dyn Error>> {
     let icons = strip::icons(readings, percentages)?;
     Ok(menu_bar::set_icon(tray, icons)?)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_icon(tray: &Tray, readings: &[Reading], _: bool) -> Result<(), Box<dyn Error>> {
+    Ok(tray.set_icon(strip::tile(readings)?)?)
 }
 
 fn scheme(name: &str) -> Option<ColorScheme> {
@@ -321,8 +328,12 @@ fn main() {
     }
     let handle = app.handle();
     let clicks = handle.clone();
-    let [icon, _] = strip::icons(&[], false).expect("the empty strip is a fixed drawing");
-    let tray = Tray::new(TraySpec::new(ID, NAME, icon.template(true)), move |event| {
+    #[cfg(target_os = "macos")]
+    let icon = strip::icons(&[], false).map(|[icon, _]| icon.template(true));
+    #[cfg(not(target_os = "macos"))]
+    let icon = strip::tile(&[]);
+    let icon = icon.expect("the empty strip is a fixed drawing");
+    let tray = Tray::new(TraySpec::new(ID, NAME, icon), move |event| {
         if let TrayEvent::Activate { .. } | TrayEvent::MenuOpened = event {
             clicks.update(State::toggle);
         }
