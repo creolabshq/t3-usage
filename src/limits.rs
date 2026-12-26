@@ -76,7 +76,7 @@ pub fn read() -> Result<Vec<Account>, Failure> {
 }
 
 fn report(command: &Path) -> Result<Vec<Account>, Failure> {
-    if !command.is_file() {
+    if let Ok(false) = command.try_exists() {
         return Err(Failure::NotInstalled);
     }
     let output = run(Command::new(command).args(["usage", "limits"]), DEADLINE);
