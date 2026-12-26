@@ -49,7 +49,7 @@ jobs:
             done
             $app --snap "scenes/menu-$theme.png" --script menu.json --scene busy --theme "$theme" --size 387x1100
           done
-          RUNE_TEXT_SCALE=1.25 $app --snap scenes/busy-dark-text-125.png --scene busy --theme dark --size 484x1100
+          RUNE_TEXT_SCALE=1.25 $app --snap scenes/busy-dark-text-125.png --scene busy --theme dark --size 484x1375
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-scenes
