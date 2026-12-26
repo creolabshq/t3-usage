@@ -117,6 +117,9 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .border(EDGE.0, theme.edge);
     if let Some(max_height) = state.max_height {
         panel = panel.max_h(max_height);
+        if zoom != 1.0 {
+            panel = panel.min_h(max_height);
+        }
     }
     if let Some(failure) = state.failure {
         panel = panel.child(notice(failure, &theme));
@@ -158,6 +161,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .system_material(SystemMaterial::Popover)
         .child(
             panel
+                .children((zoom != 1.0).then(|| el().grow(1.0)))
                 .children((!loading).then(|| line(&theme).key("rule")))
                 .child(footer(status, &theme)),
         )

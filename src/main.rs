@@ -317,10 +317,13 @@ fn below(tray: &Tray) -> Option<((i32, i32), f32)> {
 #[cfg(not(target_os = "macos"))]
 fn place(app: &AppHandle<State>, tray: &Tray, zoom: f32, tx: &mut Tx) -> Option<f32> {
     let width = panel::WIDTH * zoom;
-    tx.resize_window_instant((width, 400.0));
+    tx.set_window_size_limits(Some((width, 0.0)), Some((width, f32::MAX)));
     let [x, y, w, h] = tray.rect()?;
     let display = display_at(x + w / 2, y + h / 2)?;
     let (placement, anchor, room) = beside([x, y, w, h], &display, display.work_area(), width);
+    if zoom != 1.0 {
+        tx.set_window_size_limits(Some((width, room)), Some((width, room)));
+    }
     tx.set_resize_anchor(anchor);
     app.place(
         display.id.map_or(DisplayTarget::Primary, DisplayTarget::Id),
@@ -418,7 +421,6 @@ fn app() -> App<State> {
                 .macos(|macos| macos.corner_radius(panel::RADIUS).shadow(true))
                 .windows(|windows| windows.tool_window(true).undecorated_shadow(true)),
         )
-        .fit_content_height()
         .accessory()
         .keep_running()
         .on_focus(|_, focused, tx| {
@@ -438,6 +440,7 @@ fn main() {
     if rune::is_headless() {
         return app.run();
     }
+    let app = app.fit_content_height();
     rune::set_app_id(ID);
     if !rune::single_instance(ID) {
         return;
