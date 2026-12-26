@@ -258,12 +258,13 @@ fn menu_item(item: &PopupItem, theme: &Theme) -> El {
         .focus_ring(2.0, -1.0, theme.ink)
         .on_press(move |_: &mut State, tx: &mut Tx| tx.resolve_popup_menu(Some(&id)))
         .child(text(item.title()).font(BODY).color(theme.ink));
-    if item.is_checked() {
-        let tick = icon(&CHECK, 14.0).color(theme.ink).absolute(7.0, 6.0);
-        choice.role("menuitemcheckbox").checked(true).child(tick)
-    } else {
-        choice.role("menuitem")
-    }
+    let choice = match item.id() {
+        "open" | "quit" => choice.role("menuitem"),
+        "percentages" | "login" => choice.role("menuitemcheckbox").checked(item.is_checked()),
+        _ => choice.role("menuitemradio").checked(item.is_checked()),
+    };
+    let tick = || icon(&CHECK, 14.0).color(theme.ink).absolute(7.0, 6.0);
+    choice.children(item.is_checked().then(tick))
 }
 
 fn footer(status: Option<String>, menu_open: bool, theme: &Theme) -> El {
