@@ -1,8 +1,16 @@
 use rune_json::Node;
 use rune_time::parse_rfc3339;
-use std::{env, io::ErrorKind, process::Command};
+use std::{
+    env,
+    io::{self, ErrorKind},
+    process::{Command, Output, Stdio},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
 
 const COMMAND_NOT_FOUND: i32 = 127;
+const DEADLINE: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -42,13 +50,12 @@ pub enum Failure {
 
 pub fn read() -> Result<Vec<Account>, Failure> {
     let home = env::home_dir().ok_or(Failure::NotInstalled)?;
-    let output = Command::new(home.join(".t3/bin/t3"))
-        .args(["usage", "limits"])
-        .output()
-        .map_err(|error| match error.kind() {
-            ErrorKind::NotFound => Failure::NotInstalled,
-            _ => Failure::Unreadable,
-        })?;
+    let mut command = Command::new(home.join(".t3/bin/t3"));
+    let output = run(command.args(["usage", "limits"]), DEADLINE);
+    let output = output.map_err(|error| match error.kind() {
+        ErrorKind::NotFound => Failure::NotInstalled,
+        _ => Failure::Unreadable,
+    })?;
     if output.status.success() {
         str::from_utf8(&output.stdout)
             .ok()
@@ -63,6 +70,21 @@ pub fn read() -> Result<Vec<Account>, Failure> {
     }
 }
 
+fn run(command: &mut Command, deadline: Duration) -> io::Result<Output> {
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let id = child.id().to_string();
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || sender.send(child.wait_with_output()));
+    receiver.recv_timeout(deadline).unwrap_or_else(|_| {
+        Command::new("kill").args(["-9", &id]).status()?;
+        Err(ErrorKind::TimedOut.into())
+    })
+}
+
 pub fn parse(json: &str) -> Option<Vec<Account>> {
     let document = rune_json::parse(json).ok()?;
     let accounts = document.root().get("accounts")?.iter_array()?;
@@ -71,17 +93,21 @@ pub fn parse(json: &str) -> Option<Vec<Account>> {
 
 fn account(node: Node) -> Option<Account> {
     let limits = node.get("limits")?;
+    let windows: Vec<_> = limits
+        .get("windows")?
+        .iter_array()?
+        .filter_map(window)
+        .collect();
+    if windows.is_empty() {
+        return None;
+    }
     Some(Account {
         id: text(node, "id")?,
         driver: text(node, "driver")?,
         name: text(node, "displayName").filter(|name| !name.contains('@')),
         plan: text(node, "plan"),
         checked_at: time(limits, "checkedAt")?,
-        windows: limits
-            .get("windows")?
-            .iter_array()?
-            .filter_map(window)
-            .collect(),
+        windows,
     })
 }
 
@@ -116,11 +142,18 @@ fn time(node: Node, key: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_command_that_hangs_times_out() {
+        let mut command = Command::new("sleep");
+        let error = run(command.arg("60"), Duration::from_millis(50)).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+    }
 
     #[test]
     fn a_report_is_read_without_the_email() {
         let json = r#"{ "accounts": [
             { "id": "env:codex", "driver": "codex" },
+            { "id": "env:grok", "driver": "grok", "limits": { "checkedAt": "2026-12-26T08:56:00.000Z", "windows": [] } },
             {
                 "id": "env:claudeAgent",
                 "driver": "claudeAgent",

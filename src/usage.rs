@@ -1,6 +1,7 @@
 use crate::limits::{Account, Kind, Window};
 
 pub const MINUTE: i64 = 60_000;
+pub const STALE_AFTER: i64 = 15 * MINUTE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
@@ -11,6 +12,7 @@ pub enum Severity {
 
 pub struct Section<'a> {
     pub driver: &'a str,
+    pub checked_at: i64,
     pub accounts: Vec<&'a Account>,
     pub limits: Vec<Limit>,
 }
@@ -46,10 +48,7 @@ fn is_side(id: &str) -> bool {
 
 pub fn sections(accounts: &[Account], now: i64) -> Vec<Section<'_>> {
     let mut drivers: Vec<(&str, Vec<&Account>)> = Vec::new();
-    for account in accounts
-        .iter()
-        .filter(|account| !account.windows.is_empty())
-    {
+    for account in accounts {
         match drivers
             .iter_mut()
             .find(|(driver, _)| *driver == account.driver)
@@ -79,8 +78,10 @@ pub fn sections(accounts: &[Account], now: i64) -> Vec<Section<'_>> {
                     account.id.clone(),
                 )
             });
+            let checked = accounts.iter().map(|account| account.checked_at);
             Section {
                 driver,
+                checked_at: checked.min().unwrap_or(now),
                 limits: pool(driver, &accounts, now),
                 accounts,
             }

@@ -21,6 +21,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use strip::Reading;
+use usage::STALE_AFTER;
 
 const ID: &str = "com.joancaron.t3-usage.dev";
 const NAME: &str = "t3-usage";
@@ -58,21 +59,25 @@ impl State {
     fn receive(&mut self, read: Result<Vec<Account>, Failure>, open_at_login: bool) {
         self.open_at_login = open_at_login;
         self.failure = read.as_ref().err().copied();
-        for account in read.unwrap_or_default() {
-            match self
-                .accounts
-                .iter_mut()
-                .find(|known| known.id == account.id)
-            {
-                Some(known) => *known = account,
-                None => self.accounts.push(account),
+        if let Ok(reported) = read {
+            let now = now();
+            self.accounts.retain(|known| {
+                now - known.checked_at < DAY
+                    || reported.iter().any(|account| account.id == known.id)
+            });
+            for account in reported {
+                match self
+                    .accounts
+                    .iter_mut()
+                    .find(|known| known.id == account.id)
+                {
+                    Some(known) => *known = account,
+                    None => self.accounts.push(account),
+                }
             }
-        }
-        let newest = self.accounts.iter().map(|account| account.checked_at).max();
-        self.accounts
-            .retain(|account| newest.is_some_and(|newest| newest - account.checked_at < DAY));
-        if self.accounts.is_empty() && self.failure.is_none() {
-            self.failure = Some(Failure::NoLimits);
+            if self.accounts.is_empty() {
+                self.failure = Some(Failure::NoLimits);
+            }
         }
         self.draw_tray();
     }
@@ -81,31 +86,39 @@ impl State {
         let Some(Desktop { tray, .. }) = &self.desktop else {
             return;
         };
-        let sections = usage::sections(&self.accounts, now());
-        let readings: Vec<_> = sections
-            .iter()
-            .filter_map(|section| {
-                let lowest = section.lowest()?;
-                Some(Reading {
-                    title: panel::title(section),
-                    brand: brand::Brand::of(section.driver),
-                    left: lowest.left,
-                    severity: lowest.severity,
-                })
-            })
-            .collect();
-        let icon = strip::icon(&readings, !self.hide_percentages, self.failure.is_none());
-        if let Err(error) = icon.map(|icon| tray.set_icon(icon)) {
+        let now = now();
+        let sections = usage::sections(&self.accounts, now);
+        let mut readings = Vec::new();
+        let mut summary = Vec::new();
+        for section in &sections {
+            let Some(lowest) = section.lowest() else {
+                continue;
+            };
+            let title = panel::title(section);
+            let age = now - section.checked_at;
+            let stale = age > STALE_AFTER;
+            readings.push(Reading {
+                title,
+                brand: brand::Brand::of(section.driver),
+                left: lowest.left,
+                severity: lowest.severity,
+                dim: stale || self.failure.is_some(),
+            });
+            summary.push(if stale {
+                format!("{title} {}% ({} ago)", lowest.left, usage::span(age))
+            } else {
+                format!("{title} {}%", lowest.left)
+            });
+        }
+        summary.extend(
+            self.failure
+                .map(|failure| panel::message(failure)[0].into()),
+        );
+        if let Err(error) =
+            strip::icon(&readings, !self.hide_percentages).map(|icon| tray.set_icon(icon))
+        {
             eprintln!("Couldn’t draw the menu bar item: {error}");
         }
-        let summary: Vec<_> = readings
-            .iter()
-            .map(|reading| format!("{} {}%", reading.title, reading.left))
-            .chain(
-                self.failure
-                    .map(|failure| panel::message(failure)[0].into()),
-            )
-            .collect();
         let summary = summary.join(", ");
         tray.set_accessibility_label(format!("{NAME}: {summary}"));
         tray.set_tooltip(summary);
@@ -142,14 +155,13 @@ impl State {
     }
 
     fn open_t3_code(&mut self, tx: &mut Tx) {
-        if self.failure == Some(Failure::NotInstalled) {
-            tx.open_url("https://t3.codes/download").ok();
-        } else if let Err(error) = Command::new("open")
-            .args(["-b", "com.t3tools.t3code"])
-            .spawn()
-        {
-            eprintln!("Couldn’t open T3 Code: {error}");
-        }
+        thread::spawn(|| {
+            let open = |args: &[&str]| {
+                let status = Command::new("open").args(args).status();
+                status.is_ok_and(|status| status.success())
+            };
+            open(&["-b", "com.t3tools.t3code"]) || open(&["https://t3.codes/download"])
+        });
         tx.close_window();
     }
 
@@ -274,7 +286,7 @@ fn main() {
     }
     let handle = app.handle();
     let clicks = handle.clone();
-    let icon = strip::icon(&[], false, false).expect("the empty strip is a fixed drawing");
+    let icon = strip::icon(&[], false).expect("the empty strip is a fixed drawing");
     let tray = Tray::new(TraySpec::new(ID, NAME, icon), move |event| {
         if let TrayEvent::Activate { .. } | TrayEvent::MenuOpened = event {
             clicks.update(State::toggle);
@@ -326,8 +338,8 @@ mod tests {
 
     #[test]
     fn a_missing_provider_keeps_its_last_value_for_a_day() {
-        let mut codex = account("codex", 1, 0, [weekly(92, 8800)]);
-        let antigravity = account("antigravity", 1, 0, [weekly(88, 6900)]);
+        let codex = || account("codex", 1, 0, [weekly(92, 8800)]);
+        let grok = |age| account("grok", 1, age, [weekly(88, 6900)]);
         let mut state = State::default();
         let drivers = |state: &State| {
             let accounts = state.accounts.iter();
@@ -336,16 +348,18 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        state.receive(Ok(vec![codex.clone(), antigravity]), false);
-        state.receive(Ok(vec![codex.clone()]), false);
-        assert_eq!(drivers(&state), ["codex", "antigravity"]);
+        state.receive(Ok(vec![codex(), grok(1430)]), false);
+        state.receive(Ok(vec![codex()]), false);
+        assert_eq!(drivers(&state), ["codex", "grok"]);
+
+        state.receive(Ok(vec![codex(), grok(1450)]), false);
+        assert_eq!(drivers(&state), ["codex", "grok"]);
 
         state.receive(Err(Failure::NotRunning), false);
-        assert_eq!(drivers(&state), ["codex", "antigravity"]);
+        assert_eq!(drivers(&state), ["codex", "grok"]);
         assert_eq!(state.failure, Some(Failure::NotRunning));
 
-        codex.checked_at += DAY;
-        state.receive(Ok(vec![codex]), false);
+        state.receive(Ok(vec![codex()]), false);
         assert_eq!(drivers(&state), ["codex"]);
         assert_eq!(state.failure, None);
     }

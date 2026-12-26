@@ -13,13 +13,13 @@ t3-usage shows the limits that [T3 Code](https://github.com/pingdotgg/t3code) al
 
 ## In the menu bar
 
-You see one number for each provider: what is left of its lowest limit. Limits that cover only some models, such as Fable, stay in the panel.
+You see one number for each provider: what is left of its lowest limit. Limits that cover only some models, such as Fable, stay in the panel unless the provider has no other limit.
 
 - **Outlined**: at this pace, the limit runs out before it resets.
-- **Filled**: the limit is used up.
-- **Dimmed**: T3 Code is not running, so the numbers are old.
+- **Filled**: the limit is used up, or almost.
+- **Dimmed**: the number is old. T3 Code is not running, or has not checked this provider for more than 15 minutes.
 
-Click the numbers to see every limit and when it resets. If a provider has several subscriptions, its bar has one segment for each of them. Totals follow the same rules as the Limits page in T3 Code, but cover only the subscriptions connected on this Mac, not those on machines linked to it.
+Click the numbers to see every limit and when it resets. If a provider has several subscriptions, its bar has one segment for each of them. Totals follow the same rules as the Limits page in T3 Code, but cover only the subscriptions connected on this Mac, not those on machines linked to it. Custom HTTP quota sources are not shown.
 
 macOS hides menu bar items that do not fit. To open the panel anyway, start t3-usage a second time. For a narrower icon, open the **⋯** menu and turn off **Show percentages**.
 

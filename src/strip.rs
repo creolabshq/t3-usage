@@ -12,9 +12,10 @@ pub struct Reading<'a> {
     pub brand: Option<&'static Brand>,
     pub left: u8,
     pub severity: Severity,
+    pub dim: bool,
 }
 
-pub fn icon(readings: &[Reading], percentages: bool, live: bool) -> Result<TrayIcon, ImageError> {
+pub fn icon(readings: &[Reading], percentages: bool) -> Result<TrayIcon, ImageError> {
     let font: Option<Arc<[u8]>> = fs::read(FONT).ok().map(Arc::from);
     let (width, body) = if percentages && font.is_some() && !readings.is_empty() {
         numbers(readings)
@@ -22,9 +23,8 @@ pub fn icon(readings: &[Reading], percentages: bool, live: bool) -> Result<TrayI
         levels(readings)
     };
     let width = width.ceil();
-    let opacity = if live { 1.0 } else { 0.45 };
     let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{HEIGHT}" viewBox="0 0 {width} {HEIGHT}"><g opacity="{opacity}">{body}</g></svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{HEIGHT}" viewBox="0 0 {width} {HEIGHT}">{body}</svg>"#
     );
     let raster = |scale: f32| {
         let options = SvgRasterOptions::new((width.max(HEIGHT) * scale) as u32);
@@ -65,7 +65,7 @@ fn numbers(readings: &[Reading]) -> (f32, String) {
         }
         width += padding;
         let pill = width - start;
-        body += &match reading.severity {
+        let segment = match reading.severity {
             Severity::Fine => content,
             Severity::Short => format!(
                 r#"<rect x="{}" y=".625" width="{}" height="15.75" rx="7.875" fill="none" stroke="black" stroke-width="1.25"/>{content}"#,
@@ -76,8 +76,14 @@ fn numbers(readings: &[Reading]) -> (f32, String) {
                 r#"<mask id="out{index}"><rect x="{start}" width="{pill}" height="17" fill="white"/>{content}</mask><rect x="{start}" width="{pill}" height="17" rx="8.5" mask="url(#out{index})"/>"#,
             ),
         };
+        body += &faded(reading.dim, &segment);
     }
     (width, body)
+}
+
+fn faded(dim: bool, content: &str) -> String {
+    let opacity = if dim { 0.45 } else { 1.0 };
+    format!(r#"<g opacity="{opacity}">{content}</g>"#)
 }
 
 fn mark(reading: &Reading, x: f32) -> String {
@@ -111,12 +117,15 @@ fn levels(readings: &[Reading]) -> (f32, String) {
     let mut body = format!(r#"<g transform="scale({scale})">"#);
     for index in 0..bars {
         let x = 2.5 + index as f32 * 4.0;
-        body += &format!(r#"<rect x="{x}" y="3" width="3" height="10" rx=".8" opacity=".22"/>"#);
-        if let Some(reading) = readings.get(index) {
+        let reading = readings.get(index);
+        let mut bar =
+            format!(r#"<rect x="{x}" y="3" width="3" height="10" rx=".8" opacity=".22"/>"#);
+        if let Some(reading) = reading.filter(|reading| reading.severity != Severity::Out) {
             let height = (f32::from(reading.left) / 10.0).max(2.5);
             let y = 13.0 - height;
-            body += &format!(r#"<rect x="{x}" y="{y}" width="3" height="{height}" rx=".8"/>"#);
+            bar += &format!(r#"<rect x="{x}" y="{y}" width="3" height="{height}" rx=".8"/>"#);
         }
+        body += &faded(reading.is_none_or(|reading| reading.dim), &bar);
     }
     ((4 + 4 * bars) as f32 * scale, body + "</g>")
 }

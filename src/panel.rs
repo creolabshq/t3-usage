@@ -2,7 +2,7 @@ use crate::{
     State,
     brand::Brand,
     limits::Failure,
-    usage::{self, Limit, MINUTE, Part, Section, Severity, span},
+    usage::{self, Limit, MINUTE, Part, STALE_AFTER, Section, Severity, span},
 };
 use rune::{Color, Cx, El, Icon, ScrollSpec, SystemMaterial, TextStyle, col, el, icon, row, text};
 
@@ -16,7 +16,6 @@ const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(15.6);
 const FIGURE: TextStyle = TextStyle::new(12.0, 600.0).lh(15.6).features("'tnum' 1");
 const VALUE: TextStyle = TextStyle::new(15.0, 600.0).lh(19.5).features("'tnum' 1");
 
-const STALE_AFTER: i64 = 15 * MINUTE;
 const COLUMNS: usize = 3;
 
 static DOTS: Icon = Icon::svg(
@@ -100,19 +99,10 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     }
     if !sections.is_empty() {
         let accounts = sections.iter().map(|section| {
-            let oldest = section
-                .accounts
-                .iter()
-                .map(|account| account.checked_at)
-                .min();
-            let stale =
-                oldest.filter(|at| checked_at.is_some_and(|newest| newest - at > STALE_AFTER));
-            account(
-                section,
-                stale.map(|at| now - at),
-                state.failure.is_some(),
-                &theme,
-            )
+            let age = now - section.checked_at;
+            let lags = checked_at.is_some_and(|newest| newest - section.checked_at > STALE_AFTER);
+            let dim = state.failure.is_some() || age > STALE_AFTER;
+            account(section, lags.then(|| checked(age)), dim, &theme)
         });
         panel = panel.child(
             col()
@@ -232,14 +222,11 @@ fn notice(failure: Failure, theme: &Theme) -> El {
         )
 }
 
-fn account(section: &Section, stale: Option<i64>, closed: bool, theme: &Theme) -> El {
+fn account(section: &Section, checked: Option<String>, dim: bool, theme: &Theme) -> El {
     let brand = Brand::of(section.driver);
     let color = brand.map_or(theme.ink, |brand| brand.color(theme.dark));
     let count = section.accounts.len();
-    let aside = stale
-        .map(checked)
-        .or_else(|| (count > 1).then(|| format!("{count} subscriptions")));
-    let dim = closed || stale.is_some();
+    let aside = checked.or_else(|| (count > 1).then(|| format!("{count} subscriptions")));
     col()
         .gap(20.0)
         .child(
