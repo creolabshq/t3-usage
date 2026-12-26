@@ -10,7 +10,23 @@ use rune::{
 };
 
 pub const WIDTH: f32 = 359.0;
-pub const RADIUS: f32 = if LINUX { 15.0 } else { 16.0 };
+pub const RADIUS: f32 = if LINUX {
+    15.0
+} else if cfg!(windows) {
+    8.0
+} else {
+    16.0
+};
+const SURFACE: [(u32, f32); 2] = if cfg!(windows) {
+    [(0xf9f9fa, 0.93), (0x2b2b2d, 0.92)]
+} else {
+    [(0xf7f7f9, 0.88), (0x242529, 0.84)]
+};
+const EDGE: (f32, [f32; 2]) = if cfg!(windows) {
+    (1.0, [0.0, 0.07])
+} else {
+    (0.5, [0.7, 0.2])
+};
 const MARGINS: [f32; 4] = if LINUX {
     [6.0, 8.0, 26.0, 20.0]
 } else {
@@ -61,6 +77,7 @@ impl Theme {
         let ink = Color::srgb(if dark { 0xf2f2f4 } else { 0x1b1b1d });
         let pick = |on_dark, on_light| if dark { on_dark } else { on_light };
         let shade = |alpha| if dark { Color::WHITE } else { Color::BLACK }.alpha(alpha);
+        let (surface, alpha) = SURFACE[usize::from(dark)];
         Self {
             dark,
             old: false,
@@ -72,10 +89,9 @@ impl Theme {
             surface: match (LINUX, dark) {
                 (true, true) => Color::srgb(0x36363a),
                 (true, false) => Color::WHITE,
-                (false, true) => Color::srgb(0x242529).alpha(0.84),
-                (false, false) => Color::srgb(0xf7f7f9).alpha(0.88),
+                (false, _) => Color::srgb(surface).alpha(alpha),
             },
-            edge: Color::WHITE.alpha(pick(0.2, 0.7)),
+            edge: Color::WHITE.alpha(EDGE.1[usize::from(dark)]),
             on_ink: Color::srgb(if dark { 0x1b1b1d } else { 0xffffff }),
         }
     }
@@ -106,7 +122,13 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         }
         cx.zoom(scale);
         cx.press_on_return();
+    } else if cfg!(windows) {
+        let text_scale = cx.system_text_scale();
+        state.text_scale.set(Some(text_scale));
+        scale = state.zoom.unwrap_or(text_scale);
+        cx.zoom(scale);
     }
+    let pinned = state.zoom.is_some_and(|zoom| zoom != 1.0);
     let now = cx.unix_ms();
     cx.wake_at_unix(now + MINUTE);
     let checked_at = state
@@ -123,7 +145,11 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .radius(RADIUS)
         .fill(theme.surface);
     if let Some((_, max_height)) = state.max_size {
-        panel = panel.max_h(max_height / scale - MARGINS[0] - MARGINS[2]);
+        let height = max_height / scale - MARGINS[0] - MARGINS[2];
+        panel = panel.max_h(height);
+        if pinned {
+            panel = panel.min_h(height);
+        }
     }
     if let Some(failure) = state.failure {
         panel = panel.child(notice(failure, &theme));
@@ -163,14 +189,16 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     };
     let menu = state.menu.as_ref().filter(|menu| menu.is_open());
     let panel = panel
+        .children(pinned.then(|| el().grow(1.0)))
         .children((!loading).then(|| line(&theme).key("rule")))
         .child(footer(status, menu.is_some(), &theme));
     let root = if LINUX {
         el().child(framed(panel, menu.is_some(), scale, &theme))
     } else {
         el().radius(RADIUS)
+            .items_start()
             .system_material(SystemMaterial::Popover)
-            .child(panel.border(0.5, theme.edge))
+            .child(panel.border(EDGE.0, theme.edge))
     };
     root.children(menu.map(|request| menu_over(request.menu(), &theme)))
 }

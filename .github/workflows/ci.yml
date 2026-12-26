@@ -42,9 +42,10 @@ jobs:
           cargo build --locked --features devtools
           app=target/debug/t3-usage
           mkdir scenes
+          scenes=$($app --list-scenes)
           echo '[{"t":0.1,"type":"tap","key":"settings"}]' > menu.json
           for theme in light dark; do
-            for scene in $($app --list-scenes); do
+            for scene in $scenes; do
               $app --snap "scenes/$scene-$theme.png" --scene "$scene" --theme "$theme" --size 387x1100
             done
             $app --snap "scenes/menu-$theme.png" --script menu.json --scene busy --theme "$theme" --size 387x1100
@@ -53,4 +54,34 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-scenes
+          path: scenes
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: Draw the scenes without a window
+        shell: bash
+        run: |
+          cargo build --locked --features devtools
+          app=target/debug/t3-usage.exe
+          mkdir scenes
+          scenes=$($app --list-scenes)
+          for scene in $scenes; do
+            for theme in light dark; do
+              $app --snap "scenes/$scene-$theme.png" --scene "$scene" --theme "$theme" --size 359x1100
+            done
+          done
+          RUNE_TEXT_SCALE=2.25 $app --snap scenes/busy-dark-text-225.png --scene busy --theme dark --size 808x1600
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-scenes
           path: scenes

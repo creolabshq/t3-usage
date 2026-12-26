@@ -12,11 +12,19 @@ use std::{
 
 const COMMANDS: &[&str] = if cfg!(target_os = "linux") {
     &[".t3/bin/t3", ".local/bin/t3"]
+} else if cfg!(windows) {
+    &[".t3/bin/t3.cmd"]
 } else {
     &[".t3/bin/t3"]
 };
 const COMMAND_NOT_FOUND: i32 = 127;
 const DEADLINE: Duration = Duration::from_secs(60);
+#[cfg(not(windows))]
+const KILL: [&str; 2] = ["kill", "-9"];
+#[cfg(windows)]
+const KILL: [&str; 4] = ["taskkill", "/T", "/F", "/PID"];
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -68,6 +76,9 @@ pub fn read() -> Result<Vec<Account>, Failure> {
 }
 
 fn report(command: &Path) -> Result<Vec<Account>, Failure> {
+    if let Ok(false) = command.try_exists() {
+        return Err(Failure::NotInstalled);
+    }
     let output = run(Command::new(command).args(["usage", "limits"]), DEADLINE);
     let output = output.map_err(|error| match error.kind() {
         ErrorKind::NotFound => Failure::NotInstalled,
@@ -88,7 +99,7 @@ fn report(command: &Path) -> Result<Vec<Account>, Failure> {
 }
 
 fn run(command: &mut Command, deadline: Duration) -> io::Result<Output> {
-    let child = command
+    let child = quiet(command)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -97,9 +108,16 @@ fn run(command: &mut Command, deadline: Duration) -> io::Result<Output> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || sender.send(child.wait_with_output()));
     receiver.recv_timeout(deadline).unwrap_or_else(|_| {
-        Command::new("kill").args(["-9", &id]).status()?;
+        let [kill, args @ ..] = KILL;
+        quiet(Command::new(kill).args(args).arg(&id)).status()?;
         Err(ErrorKind::TimedOut.into())
     })
+}
+
+fn quiet(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+    command
 }
 
 pub fn parse(json: &str) -> Option<Vec<Account>> {
@@ -161,9 +179,20 @@ mod tests {
     use super::*;
     #[test]
     fn a_command_that_hangs_times_out() {
-        let mut command = Command::new("sleep");
-        let error = run(command.arg("60"), Duration::from_millis(50)).unwrap_err();
+        let hang: &[&str] = if cfg!(windows) {
+            &["ping", "-n", "60", "127.0.0.1"]
+        } else {
+            &["sleep", "60"]
+        };
+        let mut command = Command::new(hang[0]);
+        let error = run(command.args(&hang[1..]), Duration::from_millis(50)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn a_missing_command_is_not_installed() {
+        let missing = report(Path::new("missing/.t3/bin/t3.cmd"));
+        assert_eq!(missing.err(), Some(Failure::NotInstalled));
     }
 
     #[test]
