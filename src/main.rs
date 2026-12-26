@@ -1,4 +1,8 @@
 #![deny(unsafe_code)]
+#![cfg_attr(
+    all(windows, not(test), not(feature = "devtools")),
+    windows_subsystem = "windows"
+)]
 
 mod brand;
 mod limits;
@@ -10,6 +14,8 @@ mod strip;
 mod usage;
 
 use limits::{Account, Failure};
+#[cfg(not(target_os = "macos"))]
+use rune::{Align, DisplayTarget, OverlayPlacement, ResizeAnchor, ScreenEdge};
 use rune::{
     App, AppHandle, AppSpec, ColorScheme, Key, KeyEvent, PopupItem, PopupMenu, Tray, TrayEvent,
     TraySpec, Tx, WindowOptions,
@@ -17,6 +23,7 @@ use rune::{
     prefs::{Prefs, ToPrefsValue},
 };
 use std::{
+    cell::Cell,
     error::Error,
     process::Command,
     sync::mpsc::{self, RecvTimeoutError, Sender},
@@ -33,7 +40,10 @@ const APPEARANCE: &str = "appearance";
 const REFRESH: Duration = Duration::from_secs(5 * 60);
 const REOPEN: Duration = Duration::from_millis(300);
 const RETRY: Duration = Duration::from_secs(60);
+#[cfg(target_os = "macos")]
 const MARGIN: f32 = 10.0;
+#[cfg(not(target_os = "macos"))]
+const GAP: f32 = 12.0;
 const DAY: i64 = 24 * 60 * usage::MINUTE;
 const SCHEMES: [(&str, ColorScheme); 3] = [
     ("System", ColorScheme::System),
@@ -50,6 +60,7 @@ struct State {
     open_at_login: bool,
     closed_at: Option<Instant>,
     max_height: Option<f32>,
+    zoom: Cell<Option<f32>>,
     desktop: Option<Desktop>,
 }
 
@@ -138,8 +149,12 @@ impl State {
     fn open_menu(&mut self, tx: &mut Tx) {
         let schemes =
             SCHEMES.map(|(name, scheme)| PopupItem::new(name, name).checked(scheme == self.scheme));
-        let menu = PopupMenu::new()
-            .item(PopupItem::new("percentages", "Show percentages").checked(!self.hide_percentages))
+        let menu = PopupMenu::new();
+        #[cfg(target_os = "macos")]
+        let menu = menu.item(
+            PopupItem::new("percentages", "Show percentages").checked(!self.hide_percentages),
+        );
+        let menu = menu
             .submenu("Appearance", PopupMenu::new().items(schemes))
             .item(PopupItem::new("login", "Open at login").checked(self.open_at_login))
             .separator()
@@ -180,6 +195,7 @@ impl State {
         }
     }
 
+    #[cfg(target_os = "macos")]
     fn open_t3_code(&mut self, tx: &mut Tx) {
         thread::spawn(|| {
             let open = |args: &[&str]| {
@@ -188,6 +204,18 @@ impl State {
             };
             open(&["-b", "com.t3tools.t3code"]) || open(&["https://t3.codes/download"])
         });
+        tx.close_window();
+    }
+
+    #[cfg(windows)]
+    fn open_t3_code(&mut self, tx: &mut Tx) {
+        let target = match self.failure {
+            Some(Failure::NotInstalled) => "https://t3.codes/download",
+            _ => r"shell:AppsFolder\com.t3tools.t3code",
+        };
+        if let Err(error) = Command::new("explorer").arg(target).spawn() {
+            eprintln!("Couldn’t open T3 Code: {error}");
+        }
         tx.close_window();
     }
 
@@ -202,16 +230,15 @@ impl State {
         if desktop.app.is_visible() {
             tx.close_window();
         } else if self.closed_at.is_none_or(|at| at.elapsed() > REOPEN) {
-            self.show();
+            self.show(tx);
         }
     }
 
-    fn show(&mut self) {
+    fn show(&mut self, tx: &mut Tx) {
         let Some(Desktop { app, tray, .. }) = &self.desktop else {
             return;
         };
-        if let Some((position, max_height)) = below(tray) {
-            app.set_position(position);
+        if let Some(max_height) = place(app, tray, self.zoom.get().unwrap_or(1.0), tx) {
             self.max_height = Some(max_height);
         }
         tray.set_highlighted(true);
@@ -252,14 +279,26 @@ fn scheme(name: &str) -> Option<ColorScheme> {
     known.map(|(_, scheme)| *scheme)
 }
 
+fn display_at(x: i32, y: i32) -> Option<rune::Display> {
+    rune::displays().into_iter().find(|display| {
+        let (left, top) = display.position;
+        (left..left + display.size.0 as i32).contains(&x)
+            && (top..top + display.size.1 as i32).contains(&y)
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn place(app: &AppHandle<State>, tray: &Tray, _: f32, _: &mut Tx) -> Option<f32> {
+    let (position, max_height) = below(tray)?;
+    app.set_position(position);
+    Some(max_height)
+}
+
+#[cfg(target_os = "macos")]
 fn below(tray: &Tray) -> Option<((i32, i32), f32)> {
     let [x, y, width, height] = tray.rect()?;
     let center = x + width / 2;
-    let display = rune::displays().into_iter().find(|display| {
-        let (left, top) = display.position;
-        (left..left + display.size.0 as i32).contains(&center)
-            && (top..top + display.size.1 as i32).contains(&y)
-    })?;
+    let display = display_at(center, y)?;
     let pixels = |points: f32| (f64::from(points) * display.scale) as i32;
     let panel = pixels(panel::WIDTH);
     let ((area_left, area_top), (area_width, area_height)) = display.work_area();
@@ -273,6 +312,82 @@ fn below(tray: &Tray) -> Option<((i32, i32), f32)> {
         ((center - panel / 2).min(last).max(first), top),
         (f64::from(room) / display.scale) as f32,
     ))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn place(app: &AppHandle<State>, tray: &Tray, zoom: f32, tx: &mut Tx) -> Option<f32> {
+    let width = panel::WIDTH * zoom;
+    tx.resize_window_instant((width, 400.0));
+    let [x, y, w, h] = tray.rect()?;
+    let display = display_at(x + w / 2, y + h / 2)?;
+    let (placement, anchor, room) = beside([x, y, w, h], &display, display.work_area(), width);
+    tx.set_resize_anchor(anchor);
+    app.place(
+        display.id.map_or(DisplayTarget::Primary, DisplayTarget::Id),
+        placement,
+    );
+    Some(room / zoom)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn beside(
+    icon: [i32; 4],
+    display: &rune::Display,
+    ((area_x, area_y), (area_width, area_height)): ((i32, i32), (u32, u32)),
+    width: f32,
+) -> (OverlayPlacement, ResizeAnchor, f32) {
+    let (left, top) = display.position;
+    let points = |pixels: i32| (f64::from(pixels) / display.scale) as f32;
+    let [x, y, w, h] = [icon[0] - left, icon[1] - top, icon[2], icon[3]].map(points);
+    let [ax, ay] = [area_x - left, area_y - top].map(points);
+    let [aw, ah, sw, sh] = [area_width, area_height, display.size.0, display.size.1]
+        .map(|pixels| points(pixels as i32));
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let across = (cx - width / 2.0).min(ax + aw - width - GAP).max(ax + GAP);
+    let (ceiling, floor) = (ay + GAP, ay + ah - GAP);
+    let edges = [
+        (cy, ScreenEdge::Top),
+        (sh - cy, ScreenEdge::Bottom),
+        (cx, ScreenEdge::Left),
+        (sw - cx, ScreenEdge::Right),
+    ];
+    let (_, edge) = edges
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .expect("a display has four edges");
+    let (margin, align, inset, room) = match edge {
+        ScreenEdge::Top => {
+            let top = (y + h).max(ay) + GAP;
+            (top, Align::Start, across, floor - top)
+        }
+        ScreenEdge::Bottom => {
+            let bottom = y.min(ay + ah) - GAP;
+            (sh - bottom, Align::Start, across, bottom - ceiling)
+        }
+        ScreenEdge::Left => (
+            (x + w).max(ax) + GAP,
+            Align::End,
+            sh - floor,
+            floor - ceiling,
+        ),
+        ScreenEdge::Right => (
+            sw - x.min(ax + aw) + GAP,
+            Align::End,
+            sh - floor,
+            floor - ceiling,
+        ),
+    };
+    let anchor = match edge {
+        ScreenEdge::Top => ResizeAnchor::TopLeft,
+        _ => ResizeAnchor::BottomLeft,
+    };
+    let placement = OverlayPlacement::Edge {
+        edge,
+        margin,
+        align,
+        inset,
+    };
+    (placement, anchor, room)
 }
 
 fn set_open_at_login(enabled: bool) {
@@ -292,7 +407,7 @@ fn now() -> i64 {
 
 fn app() -> App<State> {
     let spec = AppSpec {
-        families: ("system-ui, sans-serif", "monospace"),
+        families: panel::FAMILIES,
         on_key: Some(State::key),
         scenes: sample::SCENES,
         ..AppSpec::new(NAME, (panel::WIDTH, 400.0), State::default, panel::view)
@@ -300,7 +415,8 @@ fn app() -> App<State> {
     App::new(spec)
         .window_options(
             WindowOptions::launcher_panel()
-                .macos(|macos| macos.corner_radius(panel::RADIUS).shadow(true)),
+                .macos(|macos| macos.corner_radius(panel::RADIUS).shadow(true))
+                .windows(|windows| windows.tool_window(true).undecorated_shadow(true)),
         )
         .fit_content_height()
         .accessory()
@@ -311,8 +427,8 @@ fn app() -> App<State> {
             }
         })
         .on_close(State::closed)
-        .on_reopen(|state, _, _| {
-            state.show();
+        .on_reopen(|state, _, tx| {
+            state.show(tx);
             true
         })
 }
@@ -420,5 +536,52 @@ mod tests {
         let mut state = State::default();
         state.receive(Ok(Vec::new()), false);
         assert_eq!(state.failure, Some(Failure::NoLimits));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_panel_opens_beside_the_taskbar_on_any_edge() {
+        let display = rune::Display {
+            id: None,
+            name: None,
+            position: (0, 0),
+            size: (3840, 2160),
+            scale: 2.0,
+            primary: true,
+        };
+        let open = |x, y, area| beside([x, y, 64, 64], &display, area, panel::WIDTH);
+        let edge = |edge, margin, align, inset| OverlayPlacement::Edge {
+            edge,
+            margin,
+            align,
+            inset,
+        };
+        let (start, end) = (Align::Start, Align::End);
+        let (top, bottom) = (ResizeAnchor::TopLeft, ResizeAnchor::BottomLeft);
+
+        let below = open(3500, 2080, ((0, 0), (3840, 2064)));
+        assert_eq!(
+            below,
+            (
+                edge(ScreenEdge::Bottom, 60.0, start, 1549.0),
+                bottom,
+                1008.0
+            )
+        );
+        let above = open(3500, 16, ((0, 96), (3840, 2064)));
+        assert_eq!(
+            above,
+            (edge(ScreenEdge::Top, 60.0, start, 1549.0), top, 1008.0)
+        );
+        let left = open(30, 1900, ((124, 0), (3716, 2160)));
+        assert_eq!(
+            left,
+            (edge(ScreenEdge::Left, 74.0, end, 12.0), bottom, 1056.0)
+        );
+        let right = open(3780, 1900, ((0, 0), (3716, 2160)));
+        assert_eq!(
+            right,
+            (edge(ScreenEdge::Right, 74.0, end, 12.0), bottom, 1056.0)
+        );
     }
 }

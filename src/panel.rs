@@ -7,7 +7,22 @@ use crate::{
 use rune::{Color, Cx, El, Icon, ScrollSpec, SystemMaterial, TextStyle, col, el, icon, row, text};
 
 pub const WIDTH: f32 = 359.0;
+#[cfg(not(windows))]
 pub const RADIUS: f32 = 16.0;
+#[cfg(windows)]
+pub const RADIUS: f32 = 8.0;
+#[cfg(not(windows))]
+pub const FAMILIES: (&str, &str) = ("system-ui, sans-serif", "monospace");
+#[cfg(windows)]
+pub const FAMILIES: (&str, &str) = ("Segoe UI Variable Text, Segoe UI, sans-serif", "monospace");
+#[cfg(not(windows))]
+const SURFACE: [(u32, f32); 2] = [(0xf7f7f9, 0.88), (0x242529, 0.84)];
+#[cfg(windows)]
+const SURFACE: [(u32, f32); 2] = [(0xf9f9fa, 0.93), (0x2b2b2d, 0.92)];
+#[cfg(not(windows))]
+const EDGE: (f32, [f32; 2]) = (0.5, [0.7, 0.2]);
+#[cfg(windows)]
+const EDGE: (f32, [f32; 2]) = (1.0, [0.0, 0.07]);
 
 const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(16.9);
 const BUTTON: TextStyle = TextStyle::new(13.0, 500.0).lh(16.9);
@@ -44,6 +59,7 @@ impl Theme {
         let ink = Color::srgb(if dark { 0xf2f2f4 } else { 0x1b1b1d });
         let pick = |on_dark, on_light| if dark { on_dark } else { on_light };
         let shade = |alpha| if dark { Color::WHITE } else { Color::BLACK }.alpha(alpha);
+        let (surface, alpha) = SURFACE[usize::from(dark)];
         Self {
             dark,
             old: false,
@@ -52,12 +68,8 @@ impl Theme {
             track: ink.alpha(pick(0.14, 0.13)),
             line: shade(0.1),
             hover: shade(pick(0.1, 0.07)),
-            surface: if dark {
-                Color::srgb(0x242529).alpha(0.84)
-            } else {
-                Color::srgb(0xf7f7f9).alpha(0.88)
-            },
-            edge: Color::WHITE.alpha(pick(0.2, 0.7)),
+            surface: Color::srgb(surface).alpha(alpha),
+            edge: Color::WHITE.alpha(EDGE.1[usize::from(dark)]),
             on_ink: Color::srgb(if dark { 0x1b1b1d } else { 0xffffff }),
         }
     }
@@ -79,6 +91,13 @@ impl Theme {
 }
 
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
+    let zoom = if cfg!(target_os = "macos") {
+        1.0
+    } else {
+        cx.system_text_scale()
+    };
+    cx.zoom(zoom);
+    state.zoom.set(Some(zoom));
     let theme = Theme::new(state.scheme.is_dark(cx.system_dark()));
     let now = cx.unix_ms();
     cx.wake_at_unix(now + MINUTE);
@@ -95,7 +114,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .w(WIDTH)
         .radius(RADIUS)
         .fill(theme.surface)
-        .border(0.5, theme.edge);
+        .border(EDGE.0, theme.edge);
     if let Some(max_height) = state.max_height {
         panel = panel.max_h(max_height);
     }
