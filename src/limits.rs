@@ -2,6 +2,7 @@ use rune_json::Node;
 use rune_time::parse_rfc3339;
 use std::{
     env,
+    ffi::OsStr,
     io::{self, ErrorKind},
     process::{Command, Output, Stdio},
     sync::mpsc,
@@ -11,6 +12,16 @@ use std::{
 
 const COMMAND_NOT_FOUND: i32 = 127;
 const DEADLINE: Duration = Duration::from_secs(60);
+#[cfg(not(windows))]
+const T3: &str = ".t3/bin/t3";
+#[cfg(windows)]
+const T3: &str = ".t3/bin/t3.cmd";
+#[cfg(not(windows))]
+const KILL: [&str; 2] = ["kill", "-9"];
+#[cfg(windows)]
+const KILL: [&str; 4] = ["taskkill", "/T", "/F", "/PID"];
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
@@ -50,8 +61,7 @@ pub enum Failure {
 
 pub fn read() -> Result<Vec<Account>, Failure> {
     let home = env::home_dir().ok_or(Failure::NotInstalled)?;
-    let mut command = Command::new(home.join(".t3/bin/t3"));
-    let output = run(command.args(["usage", "limits"]), DEADLINE);
+    let output = run(program(home.join(T3)).args(["usage", "limits"]), DEADLINE);
     let output = output.map_err(|error| match error.kind() {
         ErrorKind::NotFound => Failure::NotInstalled,
         _ => Failure::Unreadable,
@@ -80,9 +90,17 @@ fn run(command: &mut Command, deadline: Duration) -> io::Result<Output> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || sender.send(child.wait_with_output()));
     receiver.recv_timeout(deadline).unwrap_or_else(|_| {
-        Command::new("kill").args(["-9", &id]).status()?;
+        let [kill, args @ ..] = KILL;
+        program(kill).args(args).arg(&id).status()?;
         Err(ErrorKind::TimedOut.into())
     })
+}
+
+fn program(path: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new(path);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    command
 }
 
 pub fn parse(json: &str) -> Option<Vec<Account>> {
@@ -144,8 +162,12 @@ mod tests {
     use super::*;
     #[test]
     fn a_command_that_hangs_times_out() {
-        let mut command = Command::new("sleep");
-        let error = run(command.arg("60"), Duration::from_millis(50)).unwrap_err();
+        let hang: &[&str] = if cfg!(windows) {
+            &["ping", "-n", "60", "127.0.0.1"]
+        } else {
+            &["sleep", "60"]
+        };
+        let error = run(program(hang[0]).args(&hang[1..]), Duration::from_millis(50)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::TimedOut);
     }
 
