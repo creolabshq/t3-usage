@@ -2,7 +2,6 @@ use rune_json::Node;
 use rune_time::parse_rfc3339;
 use std::{
     env,
-    ffi::OsStr,
     io::{self, ErrorKind},
     process::{Command, Output, Stdio},
     sync::mpsc,
@@ -61,7 +60,8 @@ pub enum Failure {
 
 pub fn read() -> Result<Vec<Account>, Failure> {
     let home = env::home_dir().ok_or(Failure::NotInstalled)?;
-    let output = run(program(home.join(T3)).args(["usage", "limits"]), DEADLINE);
+    let mut command = Command::new(home.join(T3));
+    let output = run(command.args(["usage", "limits"]), DEADLINE);
     let output = output.map_err(|error| match error.kind() {
         ErrorKind::NotFound => Failure::NotInstalled,
         _ => Failure::Unreadable,
@@ -81,7 +81,7 @@ pub fn read() -> Result<Vec<Account>, Failure> {
 }
 
 fn run(command: &mut Command, deadline: Duration) -> io::Result<Output> {
-    let child = command
+    let child = quiet(command)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -91,15 +91,14 @@ fn run(command: &mut Command, deadline: Duration) -> io::Result<Output> {
     thread::spawn(move || sender.send(child.wait_with_output()));
     receiver.recv_timeout(deadline).unwrap_or_else(|_| {
         let [kill, args @ ..] = KILL;
-        program(kill).args(args).arg(&id).status()?;
+        quiet(Command::new(kill).args(args).arg(&id)).status()?;
         Err(ErrorKind::TimedOut.into())
     })
 }
 
-fn program(path: impl AsRef<OsStr>) -> Command {
-    let mut command = Command::new(path);
+fn quiet(command: &mut Command) -> &mut Command {
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
     command
 }
 
@@ -167,7 +166,8 @@ mod tests {
         } else {
             &["sleep", "60"]
         };
-        let error = run(program(hang[0]).args(&hang[1..]), Duration::from_millis(50)).unwrap_err();
+        let mut command = Command::new(hang[0]);
+        let error = run(command.args(&hang[1..]), Duration::from_millis(50)).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::TimedOut);
     }
 
