@@ -4,7 +4,7 @@ See what is left on your AI agent subscriptions, in the macOS menu bar.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/panel-dark.png">
-  <img src="docs/panel-light.png" width="360" alt="The panel with sample data. Antigravity has 64% of its session left, two Claude subscriptions have 19% of the week left in total, and Codex has nothing left for a day.">
+  <img src="docs/panel-light.png" width="359" alt="The panel with sample data. Antigravity has 64% of its session left, two Claude subscriptions have 19% of the week left in total, and Codex has nothing left for a day.">
 </picture>
 
 t3-usage shows the limits that [T3 Code](https://github.com/pingdotgg/t3code) already tracks for Claude, Codex, Antigravity and other providers. It reads them from T3 Code every five minutes and makes no network requests of its own.
@@ -13,13 +13,15 @@ t3-usage shows the limits that [T3 Code](https://github.com/pingdotgg/t3code) al
 
 ## In the menu bar
 
-You see one number for each provider, in the color of that provider: what is left of its lowest limit. Limits that cover only some models, such as Fable, stay in the panel unless the provider has no other limit.
+You see the logo of each provider and what is left of its lowest limit. Limits that cover only some models, such as Fable, stay in the panel unless the provider has no other limit.
 
 - **Outlined**: at this pace, the limit runs out before it resets.
 - **Filled**: the limit is used up, or almost.
 - **Dimmed**: the number is old. T3 Code is not running, or has not checked this provider for more than 15 minutes.
 
-Click the numbers to see every limit and when it resets. If a provider has several subscriptions, its bar has one segment for each of them. Totals follow the same rules as the Limits page in T3 Code, but cover only the subscriptions connected on this Mac, not those on machines linked to it. Custom HTTP quota sources are not shown.
+Click the numbers to see every limit and when it resets. If a provider has several subscriptions, its gauge has one part for each of them. Totals follow the same rules as the Limits page in T3 Code, but cover only the subscriptions connected on this Mac, not those on machines linked to it. Custom HTTP quota sources are not shown.
+
+The panel follows the light or dark mode of macOS. To choose one yourself, open the **⋯** menu, then **Appearance**.
 
 macOS hides menu bar items that do not fit. To open the panel anyway, start t3-usage a second time. For a narrower icon, open the **⋯** menu and turn off **Show percentages**.
 
@@ -40,10 +42,10 @@ cargo run --release
 ```sh
 cargo test
 cargo run --features devtools -- --list-scenes
-cargo run --features devtools -- --snap panel.png --scene busy --theme dark --size 360x700
+cargo run --features devtools -- --snap panel.png --scene busy --theme dark --size 359x705
 ```
 
-The last command draws the panel into a PNG file with sample data and opens no window. The design reference is [`prototypes/panel.html`](prototypes/panel.html).
+The last command draws the panel into a PNG file with sample data and opens no window. The app started from the design in [`prototypes/panel.html`](prototypes/panel.html).
 
 ## License
 

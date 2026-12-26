@@ -1,7 +1,8 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod brand;
 mod limits;
+mod menu_bar;
 mod panel;
 mod sample;
 mod strip;
@@ -9,12 +10,13 @@ mod usage;
 
 use limits::{Account, Failure};
 use rune::{
-    App, AppHandle, AppSpec, Key, KeyEvent, PopupItem, PopupMenu, Tray, TrayEvent, TraySpec, Tx,
-    WindowOptions,
+    App, AppHandle, AppSpec, ColorScheme, Key, KeyEvent, PopupItem, PopupMenu, Tray, TrayEvent,
+    TraySpec, Tx, WindowOptions,
     login_item::{self, LoginItemStatus},
-    prefs::Prefs,
+    prefs::{Prefs, ToPrefsValue},
 };
 use std::{
+    error::Error,
     process::Command,
     sync::mpsc::{self, RecvTimeoutError, Sender},
     thread,
@@ -26,17 +28,24 @@ use usage::STALE_AFTER;
 const ID: &str = "com.joancaron.t3-usage.dev";
 const NAME: &str = "t3-usage";
 const PERCENTAGES: &str = "show_percentages";
+const APPEARANCE: &str = "appearance";
 const REFRESH: Duration = Duration::from_secs(5 * 60);
 const REOPEN: Duration = Duration::from_millis(300);
 const RETRY: Duration = Duration::from_secs(60);
 const MARGIN: f32 = 10.0;
 const DAY: i64 = 24 * 60 * usage::MINUTE;
+const SCHEMES: [(&str, ColorScheme); 3] = [
+    ("System", ColorScheme::System),
+    ("Light", ColorScheme::Light),
+    ("Dark", ColorScheme::Dark),
+];
 
 #[derive(Default)]
 struct State {
     accounts: Vec<Account>,
     failure: Option<Failure>,
     hide_percentages: bool,
+    scheme: ColorScheme,
     open_at_login: bool,
     closed_at: Option<Instant>,
     max_height: Option<f32>,
@@ -114,9 +123,7 @@ impl State {
             self.failure
                 .map(|failure| panel::message(failure)[0].into()),
         );
-        if let Err(error) =
-            strip::icon(&readings, !self.hide_percentages).map(|icon| tray.set_icon(icon))
-        {
+        if let Err(error) = set_icon(tray, &readings, !self.hide_percentages) {
             eprintln!("Couldn’t draw the menu bar item: {error}");
         }
         let summary = summary.join(", ");
@@ -125,8 +132,11 @@ impl State {
     }
 
     fn open_menu(&mut self, tx: &mut Tx) {
+        let schemes =
+            SCHEMES.map(|(name, scheme)| PopupItem::new(name, name).checked(scheme == self.scheme));
         let menu = PopupMenu::new()
             .item(PopupItem::new("percentages", "Show percentages").checked(!self.hide_percentages))
+            .submenu("Appearance", PopupMenu::new().items(schemes))
             .item(PopupItem::new("login", "Open at login").checked(self.open_at_login))
             .separator()
             .item(PopupItem::new("open", "Open T3 Code"))
@@ -139,19 +149,31 @@ impl State {
                 Some("login") => state.request(Request::OpenAtLogin(!state.open_at_login)),
                 Some("open") => state.open_t3_code(tx),
                 Some("quit") => tx.quit(),
-                _ => {}
+                Some(name) => state.set_scheme(name, tx),
+                None => {}
             },
         );
     }
 
     fn toggle_percentages(&mut self) {
         self.hide_percentages = !self.hide_percentages;
+        self.save(PERCENTAGES, &!self.hide_percentages);
+        self.draw_tray();
+    }
+
+    fn set_scheme(&mut self, name: &str, tx: &mut Tx) {
+        let Some(scheme) = scheme(name) else { return };
+        self.scheme = scheme;
+        self.save(APPEARANCE, name);
+        tx.set_color_scheme(scheme);
+    }
+
+    fn save(&mut self, key: &str, value: &(impl ToPrefsValue + ?Sized)) {
         if let Some(desktop) = &mut self.desktop
-            && let Err(error) = desktop.prefs.set(PERCENTAGES, &!self.hide_percentages)
+            && let Err(error) = desktop.prefs.set(key, value)
         {
             eprintln!("Couldn’t save the setting: {error}");
         }
-        self.draw_tray();
     }
 
     fn open_t3_code(&mut self, tx: &mut Tx) {
@@ -208,6 +230,16 @@ impl State {
         }
         true
     }
+}
+
+fn set_icon(tray: &Tray, readings: &[Reading], percentages: bool) -> Result<(), Box<dyn Error>> {
+    let icons = strip::icons(readings, percentages)?;
+    Ok(menu_bar::set_icon(tray, icons)?)
+}
+
+fn scheme(name: &str) -> Option<ColorScheme> {
+    let known = SCHEMES.iter().find(|(known, _)| *known == name);
+    known.map(|(_, scheme)| *scheme)
 }
 
 fn below(tray: &Tray) -> Option<((i32, i32), f32)> {
@@ -286,8 +318,8 @@ fn main() {
     }
     let handle = app.handle();
     let clicks = handle.clone();
-    let icon = strip::icon(&[], false).expect("the empty strip is a fixed drawing");
-    let tray = Tray::new(TraySpec::new(ID, NAME, icon), move |event| {
+    let [icon, _] = strip::icons(&[], false).expect("the empty strip is a fixed drawing");
+    let tray = Tray::new(TraySpec::new(ID, NAME, icon.template(true)), move |event| {
         if let TrayEvent::Activate { .. } | TrayEvent::MenuOpened = event {
             clicks.update(State::toggle);
         }
@@ -301,8 +333,13 @@ fn main() {
     };
     let prefs = Prefs::open(ID);
     let (requests, inbox) = mpsc::channel();
+    let appearance = prefs.get::<String>(APPEARANCE);
+    let scheme = appearance
+        .and_then(|name| scheme(&name))
+        .unwrap_or_default();
     let state = State {
         hide_percentages: prefs.get(PERCENTAGES) == Some(false),
+        scheme,
         desktop: Some(Desktop {
             app: handle.clone(),
             tray,
@@ -328,7 +365,7 @@ fn main() {
             }
         }
     });
-    app.with_state(state).run();
+    app.color_scheme(scheme).with_state(state).run();
 }
 
 #[cfg(test)]

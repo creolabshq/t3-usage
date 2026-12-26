@@ -6,7 +6,7 @@ use crate::{
 };
 use rune::{Color, Cx, El, Icon, ScrollSpec, SystemMaterial, TextStyle, col, el, icon, row, text};
 
-pub const WIDTH: f32 = 360.0;
+pub const WIDTH: f32 = 359.0;
 pub const RADIUS: f32 = 16.0;
 
 const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(16.9);
@@ -17,6 +17,7 @@ const FIGURE: TextStyle = TextStyle::new(12.0, 600.0).lh(15.6).features("'tnum' 
 const VALUE: TextStyle = TextStyle::new(15.0, 600.0).lh(19.5).features("'tnum' 1");
 
 const COLUMNS: usize = 3;
+const GAUGE: f32 = 12.0;
 
 static DOTS: Icon = Icon::svg(
     "dots",
@@ -63,7 +64,7 @@ impl Theme {
 }
 
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
-    let theme = Theme::new(cx.system_dark());
+    let theme = Theme::new(state.scheme.is_dark(cx.system_dark()));
     let now = cx.unix_ms();
     cx.wake_at_unix(now + MINUTE);
     let checked_at = state
@@ -283,44 +284,49 @@ fn limit(limit: &Limit, dim: bool, theme: &Theme) -> El {
                         .child(text("left").font(SMALL).color(theme.soft)),
                 ),
         )
-        .child(el().equal_columns(columns).gaps(12.0, 4.0).children(cells))
+        .child(el().equal_columns(columns).gaps(12.0, 17.0).children(cells))
 }
 
 fn cell(part: Option<&Part>, label: String, columns: usize, dim: bool, theme: &Theme) -> El {
     let Some(part) = part else {
         return col()
-            .child(el().h(5.0))
+            .child(el().h(GAUGE))
             .child(text("Not reported").font(SMALL).color(theme.soft).mt(8.0));
     };
     let fade = if dim { 0.5 } else { 1.0 };
-    let fill = if part.severity == Severity::Short {
-        theme.short.alpha(fade)
-    } else {
-        theme.ink.alpha(0.62 * fade)
+    let fill = match part.severity {
+        Severity::Fine => theme.ink,
+        Severity::Short => theme.short,
+        Severity::Out => theme.out,
     };
     let left = f64::from(part.left);
+    let ticks = match columns {
+        1 => 46,
+        2 => 22,
+        _ => 14,
+    };
+    let lit = (left / 100.0 * f64::from(ticks)).round() as u8;
+    let lit = lit.max(part.left.min(1));
     let spoken = match &part.reset {
         Some(reset) => format!("{left}% left, {reset}"),
         None => format!("{left}% left"),
     };
-    let bar = el()
+    let gauge = row()
         .role("meter")
         .label(label)
         .range_value(left, 0.0, 100.0)
         .a11y_value(spoken)
-        .h(5.0)
-        .radius(3.0)
-        .fill(theme.track.alpha(theme.track.a * fade))
-        .clip_rounded(3.0)
-        .child(
-            el().w_frac(part.left as f32 / 100.0)
-                .h(5.0)
-                .radius(3.0)
-                .fill(fill),
-        );
+        .gap(3.0)
+        .children((0..ticks).map(|tick| {
+            let color = if tick < lit { fill } else { theme.track };
+            el().w(4.0)
+                .h(GAUGE)
+                .radius(1.5)
+                .fill(color.alpha(color.a * fade))
+        }));
     let note = |content: &str| text(content).font(SMALL).color(theme.ink).wrap();
     let split = columns > 1;
-    let mut cell = col().child(bar);
+    let mut cell = col().child(gauge);
     if split {
         let figure = if part.severity == Severity::Out {
             theme.out
