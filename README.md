@@ -1,6 +1,6 @@
 # t3-usage
 
-See what is left on your AI agent subscriptions, in the macOS menu bar.
+See what is left on your AI agent subscriptions, in the macOS menu bar or the Windows notification area.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/panel-dark.png">
@@ -11,7 +11,7 @@ t3-usage shows the limits that [T3 Code](https://github.com/pingdotgg/t3code) al
 
 **This is an unofficial project. It is not affiliated with, endorsed by or supported by T3 Tools, Inc.**
 
-## In the menu bar
+## In the macOS menu bar
 
 You see the logo of each provider and what is left of its lowest limit. Limits that cover only some models, such as Fable, stay in the panel unless the provider has no other limit.
 
@@ -19,15 +19,26 @@ You see the logo of each provider and what is left of its lowest limit. Limits t
 - **Filled**: the limit is used up, or almost.
 - **Dimmed**: the number is old. T3 Code is not running, or has not checked this provider for more than 15 minutes.
 
-Click the icon to see every limit and when it resets. Its gauge is **green** if the limit lasts until its reset, **orange** if it runs out sooner at this pace, and **red** if it is used up, or almost. If a provider has several subscriptions, the gauge has one part for each of them. Totals follow the same rules as the Limits page in T3 Code, but cover only the subscriptions connected on this Mac, not those on machines linked to it. Custom HTTP quota sources are not shown.
+macOS hides menu bar items that do not fit. To open the panel anyway, start t3-usage a second time. For a narrower icon, open the **⋯** menu and turn off **Show percentages**: each provider becomes a small gauge in the same colors as in the panel.
 
-The panel follows the light or dark mode of macOS. To choose one yourself, open the **⋯** menu, then **Appearance**.
+## In the Windows notification area
 
-macOS hides menu bar items that do not fit. To open the panel anyway, start t3-usage a second time. For a narrower icon, open the **⋯** menu and turn off **Show percentages**: each provider becomes a small gauge in the same colors.
+A small tile shows one gauge for each provider: what is left of its lowest limit, in the same colors as in the panel. A gauge is dimmed when its number is old.
+
+Windows hides new icons behind the **^** button. To keep the tile on the taskbar, drag it there, or turn on t3-usage in **Settings › Personalization › Taskbar › Other system tray icons**. Starting t3-usage a second time also opens the panel.
+
+## The panel
+
+Click the icon to see every limit and when it resets. Click it again, or anywhere else, to close the panel. Its gauge is **green** if the limit lasts until its reset, **orange** if it runs out sooner at this pace, and **red** if it is used up, or almost. If a provider has several subscriptions, the gauge has one part for each of them. Totals follow the same rules as the Limits page in T3 Code, but cover only the subscriptions connected on this computer, not those on machines linked to it. Custom HTTP quota sources are not shown.
+
+The panel follows the light or dark mode of your system. To choose one yourself, open the **⋯** menu, then **Appearance**. On Windows, the panel also follows the text size in **Settings › Accessibility › Text size**.
 
 ## Run it
 
-There is no download yet. You need macOS 15 or later, T3 Code, [Rust](https://rustup.rs) and the Xcode Command Line Tools.
+There is no download yet. You need T3 Code, [Rust](https://rustup.rs), and:
+
+- on macOS 15 or later, the Xcode Command Line Tools;
+- on Windows 11, the [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with **Desktop development with C++**, which includes the MSVC tools and the Windows SDK.
 
 ```sh
 git clone https://github.com/creolabshq/t3-usage.git
@@ -35,7 +46,7 @@ cd t3-usage
 cargo run --release
 ```
 
-**Open at login** needs an app bundle, so it will only work once there is a download.
+On macOS, **Open at login** needs an app bundle, so it will only work once there is a download. On Windows, it starts the `t3-usage.exe` you ran, so keep it where it is.
 
 ## Development
 
@@ -45,7 +56,9 @@ cargo run --features devtools -- --list-scenes
 cargo run --features devtools -- --snap panel.png --scene busy --theme dark --size 359x705
 ```
 
-The last command draws the panel into a PNG file with sample data and opens no window. The app started from the design in [`prototypes/panel.html`](prototypes/panel.html).
+The last command draws the panel into a PNG file with sample data and opens no window. To draw it at a larger text size, set `RUNE_TEXT_SCALE`, for example to `1.5`, and multiply the width and height in `--size` by the same number. The app started from the design in [`prototypes/panel.html`](prototypes/panel.html).
+
+On Windows, builds without `devtools` open no console window, so they print nothing.
 
 ## License
 
