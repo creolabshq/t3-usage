@@ -62,7 +62,7 @@ struct State {
     scheme: ColorScheme,
     open_at_login: bool,
     closed_at: Option<Instant>,
-    max_height: Option<f32>,
+    max_size: Option<(f32, f32)>,
     size: Option<(f32, f32)>,
     menu: Option<PopupMenuRequest>,
     desktop: Option<Desktop>,
@@ -248,16 +248,16 @@ impl State {
         };
         let (width, height) = self.size.unwrap_or(panel::WINDOW);
         let place = if LINUX { corner(width) } else { below(tray) };
-        if let Some((position, max_height)) = place {
+        if let Some((position, max_size)) = place {
             #[cfg(target_os = "linux")]
             if let Err(error) = x11::claim_position(position) {
                 eprintln!("Couldn’t place the panel: {error}");
             }
             if LINUX {
-                tx.resize_window_instant((width, height.min(max_height)));
+                tx.resize_window_instant((width, height.min(max_size.1)));
             }
             app.set_position(position);
-            self.max_height = Some(max_height);
+            self.max_size = Some(max_size);
         }
         tray.set_highlighted(true);
         self.request(Request::Refresh);
@@ -296,7 +296,7 @@ fn scheme(name: &str) -> Option<ColorScheme> {
     known.map(|(_, scheme)| *scheme)
 }
 
-fn below(tray: &Tray) -> Option<((i32, i32), f32)> {
+fn below(tray: &Tray) -> Option<((i32, i32), (f32, f32))> {
     let [x, y, width, height] = tray.rect()?;
     let center = x + width / 2;
     let display = rune::displays().into_iter().find(|display| {
@@ -315,19 +315,20 @@ fn below(tray: &Tray) -> Option<((i32, i32), f32)> {
     let room = area_top + area_height as i32 - top - pixels(MARGIN);
     Some((
         ((center - panel / 2).min(last).max(first), top),
-        (f64::from(room) / display.scale) as f32,
+        (panel::WIDTH, (f64::from(room) / display.scale) as f32),
     ))
 }
 
-fn corner(width: f32) -> Option<((i32, i32), f32)> {
+fn corner(width: f32) -> Option<((i32, i32), (f32, f32))> {
     let displays = rune::displays();
     let primary = displays.iter().find(|display| display.primary);
     let display = primary.or(displays.first())?;
     let ((left, top), (area_width, area_height)) = display.work_area();
     let width = (f64::from(width) * display.scale) as i32;
+    let points = |pixels: u32| (f64::from(pixels) / display.scale) as f32;
     Some((
         (left + area_width as i32 - width, top),
-        (f64::from(area_height) / display.scale) as f32,
+        (points(area_width), points(area_height)),
     ))
 }
 
@@ -534,6 +535,26 @@ mod tests {
         panel.click("menu-Dark");
         assert_eq!(panel.state.scheme, ColorScheme::Dark);
         assert!(!is_open(&panel.state));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_large_text_size_keeps_the_panel_on_the_screen() {
+        let screens = [
+            ((1280.0, 688.0), (701.0, 688.0)),
+            ((500.0, 900.0), (500.0, 491.0)),
+        ];
+        for (screen, size) in screens {
+            let app = app().in_window_popup_menus(true);
+            let mut panel = app.headless_runtime(screen, Env::new(true, 1.0));
+            panel.state.max_size = Some(screen);
+            panel.set_system_text_scale(2.0);
+
+            panel.click("settings");
+            panel.frame(0.0);
+            let drawn = panel.state.size.map(|(w, h)| (w.round(), h.round()));
+            assert_eq!(drawn, Some(size));
+        }
     }
 
     #[test]

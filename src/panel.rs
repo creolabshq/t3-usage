@@ -98,9 +98,13 @@ impl Theme {
 
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let theme = Theme::new(state.scheme.is_dark(cx.system_dark()));
-    let scale = cx.system_text_scale();
-    cx.zoom(scale);
+    let mut scale = 1.0;
     if LINUX {
+        scale = cx.system_text_scale();
+        if let Some((width, height)) = state.max_size {
+            scale = scale.min(width / WINDOW.0).min(height / MENU_ROOM);
+        }
+        cx.zoom(scale);
         cx.press_on_return();
     }
     let now = cx.unix_ms();
@@ -118,7 +122,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .w(WIDTH)
         .radius(RADIUS)
         .fill(theme.surface);
-    if let Some(max_height) = state.max_height {
+    if let Some((_, max_height)) = state.max_size {
         panel = panel.max_h(max_height / scale - MARGINS[0] - MARGINS[2]);
     }
     if let Some(failure) = state.failure {
