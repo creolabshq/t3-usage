@@ -159,6 +159,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         None => loading.then(|| "Checking…".into()),
     };
     el().radius(RADIUS)
+        .items_start()
         .system_material(SystemMaterial::Popover)
         .child(
             panel
