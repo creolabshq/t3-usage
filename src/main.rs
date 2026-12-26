@@ -114,7 +114,7 @@ impl State {
                 dim: stale || self.failure.is_some(),
             });
             let mut spoken = format!("{title} {}%", lowest.left);
-            if lowest.severity == Severity::Short {
+            if lowest.severity != Severity::Fine && lowest.left > 0 {
                 spoken += ", runs out before it resets";
             }
             if stale {

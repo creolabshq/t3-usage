@@ -131,16 +131,25 @@ fn levels(readings: &[Reading], dark: bool) -> (f32, String) {
     let mut body = format!(r#"<g transform="scale({scale})">"#);
     for index in 0..bars {
         let x = 2.5 + index as f32 * 4.0;
-        let track = format!(r#"<rect x="{x}" y="3" width="3" height="10" rx=".8" opacity=".35"/>"#);
+        let bar = |height: f32, fill: &str, opacity: f32| {
+            let y = 13.0 - height;
+            format!(
+                r#"<rect x="{x}" y="{y}" width="3" height="{height}" rx=".8" fill="{fill}" opacity="{opacity}"/>"#
+            )
+        };
         let Some(reading) = readings.get(index) else {
-            body += &track;
+            body += &bar(10.0, ink(dark), 0.35);
             continue;
         };
-        let height = (f32::from(reading.left) / 10.0).max(2.5);
-        let y = 13.0 - height;
-        let fill = reading.severity.color(dark).hex();
-        let level =
-            format!(r#"<rect x="{x}" y="{y}" width="3" height="{height}" rx=".8" fill="{fill}"/>"#);
+        let color = reading.severity.color(dark).hex();
+        let track = match reading.severity {
+            Severity::Out => bar(10.0, &color, 0.55),
+            _ => bar(10.0, ink(dark), 0.15),
+        };
+        let level = match reading.left {
+            0 => String::new(),
+            left => bar((f32::from(left) / 10.0).max(2.5), &color, 1.0),
+        };
         body += &dimmed(reading, &(track + &level));
     }
     ((4 + 4 * bars) as f32 * scale, body + "</g>")

@@ -13,6 +13,7 @@ const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(16.9);
 const BUTTON: TextStyle = TextStyle::new(13.0, 500.0).lh(16.9);
 const HEADING: TextStyle = TextStyle::new(14.0, 600.0).lh(18.2);
 const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(15.6);
+const FORECAST: TextStyle = TextStyle::new(12.0, 500.0).lh(15.6);
 const FIGURE: TextStyle = TextStyle::new(12.0, 600.0).lh(15.6).features("'tnum' 1");
 const VALUE: TextStyle = TextStyle::new(15.0, 600.0).lh(19.5).features("'tnum' 1");
 
@@ -27,7 +28,7 @@ static DOTS: Icon = Icon::svg(
 #[derive(Clone, Copy)]
 struct Theme {
     dark: bool,
-    fade: f32,
+    old: bool,
     ink: Color,
     soft: Color,
     track: Color,
@@ -45,7 +46,7 @@ impl Theme {
         let shade = |alpha| if dark { Color::WHITE } else { Color::BLACK }.alpha(alpha);
         Self {
             dark,
-            fade: 1.0,
+            old: false,
             ink,
             soft: ink.alpha(pick(0.66, 0.68)),
             track: ink.alpha(pick(0.14, 0.13)),
@@ -63,7 +64,7 @@ impl Theme {
 
     fn faded(self) -> Self {
         Self {
-            fade: 0.5,
+            old: true,
             ink: self.soft,
             ..self
         }
@@ -71,7 +72,7 @@ impl Theme {
 
     fn figure(&self, severity: Severity) -> Color {
         match severity {
-            Severity::Out => severity.color(self.dark),
+            Severity::Out if !self.old => severity.color(self.dark),
             _ => self.ink,
         }
     }
@@ -129,15 +130,16 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                 ),
         );
     }
+    let loading = state.failure.is_none() && sections.is_empty();
     let status = match checked_at {
         Some(at) => Some(checked(now - at)),
-        None => state.failure.is_none().then(|| "Checking…".into()),
+        None => loading.then(|| "Checking…".into()),
     };
     el().radius(RADIUS)
         .system_material(SystemMaterial::Popover)
         .child(
             panel
-                .child(line(&theme).key("rule"))
+                .children((!loading).then(|| line(&theme).key("rule")))
                 .child(footer(status, &theme)),
         )
 }
@@ -305,10 +307,12 @@ fn limit(limit: &Limit, theme: &Theme) -> El {
 
 fn cell(part: Option<&Part>, label: String, columns: usize, theme: &Theme) -> El {
     let Some(part) = part else {
-        return row()
-            .h(GAUGE)
-            .items_center()
-            .child(text("Not reported").font(SMALL).color(theme.soft));
+        return row().h(GAUGE).items_center().child(
+            text("Not reported")
+                .font(SMALL)
+                .color(theme.soft)
+                .label(format!("{label}: not reported")),
+        );
     };
     let fill = part.severity.color(theme.dark);
     let rest = match part.severity {
@@ -323,12 +327,11 @@ fn cell(part: Option<&Part>, label: String, columns: usize, theme: &Theme) -> El
     };
     let lit = (left / 100.0 * f64::from(ticks)).round() as u8;
     let lit = lit.max(part.left.min(1));
-    let spoken = [
-        Some(format!("{left}% left")),
-        part.reset.clone(),
-        part.runs_out.clone(),
-    ];
-    let spoken = spoken.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    let runs_out = part.runs_out.as_deref().filter(|_| !theme.old);
+    let details = [part.reset.as_deref(), runs_out].into_iter().flatten();
+    let spoken = details.fold(format!("{left}% left"), |spoken, detail| {
+        spoken + ", " + detail
+    });
     let gauge = row()
         .role("meter")
         .label(label)
@@ -339,12 +342,13 @@ fn cell(part: Option<&Part>, label: String, columns: usize, theme: &Theme) -> El
             let color = if tick < lit { fill } else { rest };
             el().w(4.0).h(GAUGE).radius(1.5).fill(color)
         }))
-        .opacity(theme.fade);
+        .opacity(if theme.old { 0.5 } else { 1.0 });
     let note = |content: &str| {
         text(content)
-            .font(FIGURE)
+            .font(FORECAST)
             .color(theme.ink)
             .wrap()
+            .no_wrap_range("Runs out in ".len()..content.len())
             .a11y_hidden()
     };
     let split = columns > 1;
@@ -367,7 +371,6 @@ fn cell(part: Option<&Part>, label: String, columns: usize, theme: &Theme) -> El
                 ),
         );
     }
-    let runs_out = part.runs_out.as_deref();
     cell.children(runs_out.map(|runs_out| match split {
         true => note(runs_out).mt(2.0),
         false => note(&format!("{runs_out} at this pace")).mt(8.0),
