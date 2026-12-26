@@ -8,18 +8,24 @@ mod panel;
 mod sample;
 mod strip;
 mod usage;
+#[cfg(target_os = "linux")]
+mod x11;
 
 use limits::{Account, Failure};
 use rune::{
-    App, AppHandle, AppSpec, ColorScheme, Key, KeyEvent, PopupItem, PopupMenu, Tray, TrayEvent,
-    TraySpec, Tx, WindowOptions,
-    login_item::{self, LoginItemStatus},
+    App, AppHandle, AppSpec, ColorScheme, Key, KeyEvent, PopupItem, PopupMenu, PopupMenuRequest,
+    ResizeAnchor, Tray, TrayEvent, TrayItem, TraySpec, Tx, WindowOptions,
+    login_item::{self, LoginItemOptions, LoginItemStatus},
     prefs::{Prefs, ToPrefsValue},
 };
 use std::{
+    env,
     error::Error,
     process::Command,
-    sync::mpsc::{self, RecvTimeoutError, Sender},
+    sync::{
+        Once,
+        mpsc::{self, RecvTimeoutError, Sender},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -30,11 +36,18 @@ const ID: &str = "com.joancaron.t3-usage.dev";
 const NAME: &str = "t3-usage";
 const PERCENTAGES: &str = "show_percentages";
 const APPEARANCE: &str = "appearance";
+const AT_LOGIN: &str = "--at-login";
 const REFRESH: Duration = Duration::from_secs(5 * 60);
 const REOPEN: Duration = Duration::from_millis(300);
 const RETRY: Duration = Duration::from_secs(60);
 const MARGIN: f32 = 10.0;
 const DAY: i64 = 24 * 60 * usage::MINUTE;
+const LINUX: bool = cfg!(target_os = "linux");
+const SANS: &str = if LINUX {
+    "Adwaita Sans, Ubuntu Sans, Cantarell, Inter, system-ui, sans-serif"
+} else {
+    "system-ui, sans-serif"
+};
 const SCHEMES: [(&str, ColorScheme); 3] = [
     ("System", ColorScheme::System),
     ("Light", ColorScheme::Light),
@@ -50,6 +63,8 @@ struct State {
     open_at_login: bool,
     closed_at: Option<Instant>,
     max_height: Option<f32>,
+    size: Option<(f32, f32)>,
+    menu: Option<PopupMenuRequest>,
     desktop: Option<Desktop>,
 }
 
@@ -138,8 +153,11 @@ impl State {
     fn open_menu(&mut self, tx: &mut Tx) {
         let schemes =
             SCHEMES.map(|(name, scheme)| PopupItem::new(name, name).checked(scheme == self.scheme));
+        let percentages = cfg!(target_os = "macos").then(|| {
+            PopupItem::new("percentages", "Show percentages").checked(!self.hide_percentages)
+        });
         let menu = PopupMenu::new()
-            .item(PopupItem::new("percentages", "Show percentages").checked(!self.hide_percentages))
+            .items(percentages)
             .submenu("Appearance", PopupMenu::new().items(schemes))
             .item(PopupItem::new("login", "Open at login").checked(self.open_at_login))
             .separator()
@@ -183,10 +201,17 @@ impl State {
     fn open_t3_code(&mut self, tx: &mut Tx) {
         thread::spawn(|| {
             let open = |args: &[&str]| {
-                let status = Command::new("open").args(args).status();
+                let status = Command::new(if LINUX { "xdg-open" } else { "open" })
+                    .args(args)
+                    .status();
                 status.is_ok_and(|status| status.success())
             };
-            open(&["-b", "com.t3tools.t3code"]) || open(&["https://t3.codes/download"])
+            let opened = if LINUX {
+                has_t3_code_links() && open(&["t3code://"])
+            } else {
+                open(&["-b", "com.t3tools.t3code"])
+            };
+            opened || open(&["https://t3.codes/download"])
         });
         tx.close_window();
     }
@@ -197,25 +222,37 @@ impl State {
         }
     }
 
-    fn toggle(&mut self, tx: &mut Tx) {
+    fn toggle(&mut self, token: Option<String>, tx: &mut Tx) {
         let Some(desktop) = &self.desktop else { return };
         if desktop.app.is_visible() {
             tx.close_window();
         } else if self.closed_at.is_none_or(|at| at.elapsed() > REOPEN) {
-            self.show();
+            self.show(token, tx);
         }
     }
 
-    fn show(&mut self) {
+    fn show(&mut self, token: Option<String>, tx: &mut Tx) {
         let Some(Desktop { app, tray, .. }) = &self.desktop else {
             return;
         };
-        if let Some((position, max_height)) = below(tray) {
+        let (width, height) = self.size.unwrap_or(panel::WINDOW);
+        let place = if LINUX { corner(width) } else { below(tray) };
+        if let Some((position, max_height)) = place {
+            #[cfg(target_os = "linux")]
+            if let Err(error) = x11::claim_position(position) {
+                eprintln!("Couldn’t place the panel: {error}");
+            }
+            if LINUX {
+                tx.resize_window_instant((width, height.min(max_height)));
+            }
             app.set_position(position);
             self.max_height = Some(max_height);
         }
         tray.set_highlighted(true);
-        app.open();
+        match token {
+            Some(token) => app.activate(token),
+            None => app.open(),
+        }
         self.request(Request::Refresh);
     }
 
@@ -275,8 +312,31 @@ fn below(tray: &Tray) -> Option<((i32, i32), f32)> {
     ))
 }
 
+fn corner(width: f32) -> Option<((i32, i32), f32)> {
+    let displays = rune::displays();
+    let primary = displays.iter().find(|display| display.primary);
+    let display = primary.or(displays.first())?;
+    let ((left, top), (area_width, area_height)) = display.work_area();
+    let width = (f64::from(width) * display.scale) as i32;
+    Some((
+        (left + area_width as i32 - width, top),
+        (f64::from(area_height) / display.scale) as f32,
+    ))
+}
+
+fn has_t3_code_links() -> bool {
+    let handler = Command::new("xdg-mime")
+        .args(["query", "default", "x-scheme-handler/t3code"])
+        .output();
+    handler.is_ok_and(|handler| !handler.stdout.trim_ascii().is_empty())
+}
+
+fn login_options() -> LoginItemOptions {
+    LoginItemOptions::new().display_name(NAME).arg(AT_LOGIN)
+}
+
 fn set_open_at_login(enabled: bool) {
-    let result = match login_item::set_enabled(enabled) {
+    let result = match login_item::set_enabled_with(enabled, &login_options()) {
         Ok(LoginItemStatus::RequiresApproval) => login_item::open_settings(),
         other => other.map(drop),
     };
@@ -292,17 +352,17 @@ fn now() -> i64 {
 
 fn app() -> App<State> {
     let spec = AppSpec {
-        families: ("system-ui, sans-serif", "monospace"),
+        families: (SANS, "monospace"),
         on_key: Some(State::key),
         scenes: sample::SCENES,
-        ..AppSpec::new(NAME, (panel::WIDTH, 400.0), State::default, panel::view)
+        ..AppSpec::new(NAME, panel::WINDOW, State::default, panel::view)
     };
-    App::new(spec)
+    let app = App::new(spec)
         .window_options(
             WindowOptions::launcher_panel()
+                .linux(|linux| linux.skip_taskbar(true))
                 .macos(|macos| macos.corner_radius(panel::RADIUS).shadow(true)),
         )
-        .fit_content_height()
         .accessory()
         .keep_running()
         .on_focus(|_, focused, tx| {
@@ -311,10 +371,16 @@ fn app() -> App<State> {
             }
         })
         .on_close(State::closed)
-        .on_reopen(|state, _, _| {
-            state.show();
+        .on_popup_menu(|state, menu, _| state.menu = Some(menu))
+        .on_reopen(|state, _, tx| {
+            state.show(None, tx);
             true
-        })
+        });
+    if LINUX {
+        app.resize_anchor(ResizeAnchor::TopRight)
+    } else {
+        app.fit_content_height()
+    }
 }
 
 fn main() {
@@ -322,6 +388,11 @@ fn main() {
     if rune::is_headless() {
         return app.run();
     }
+    #[cfg(target_os = "linux")]
+    let app = {
+        x11::prefer();
+        app.on_window(x11::remember)
+    };
     rune::set_app_id(ID);
     if !rune::single_instance(ID) {
         return;
@@ -333,10 +404,29 @@ fn main() {
     #[cfg(not(target_os = "macos"))]
     let icon = strip::tile(&[]);
     let icon = icon.expect("the empty strip is a fixed drawing");
-    let tray = Tray::new(TraySpec::new(ID, NAME, icon), move |event| {
-        if let TrayEvent::Activate { .. } | TrayEvent::MenuOpened = event {
-            clicks.update(State::toggle);
-        }
+    let mut spec = TraySpec::new(ID, NAME, icon);
+    if LINUX {
+        spec = spec.menu(vec![
+            TrayItem::action("show", "Show limits"),
+            TrayItem::Separator,
+            TrayItem::action("quit", "Quit t3-usage"),
+        ]);
+    }
+    let at_login = env::args().any(|argument| argument == AT_LOGIN);
+    let first_answer = Once::new();
+    let tray = Tray::new(spec, move |event| match event {
+        TrayEvent::Activate { token } => clicks.update(|state, tx| state.toggle(token, tx)),
+        TrayEvent::MenuOpened if !LINUX => clicks.update(|state, tx| state.toggle(None, tx)),
+        TrayEvent::Menu(id) if id == "quit" => clicks.quit(),
+        TrayEvent::Menu(_) => clicks.update(|state, tx| state.show(None, tx)),
+        TrayEvent::HostChanged(shown) => first_answer.call_once(|| {
+            if !shown && !at_login {
+                #[cfg(target_os = "linux")]
+                x11::wait_for_panel();
+                clicks.update(|state, tx| state.show(None, tx));
+            }
+        }),
+        _ => {}
     });
     let tray = match tray {
         Ok(tray) => tray,
@@ -366,7 +456,7 @@ fn main() {
         loop {
             let read = limits::read();
             let pause = if read.is_ok() { REFRESH } else { RETRY };
-            let open_at_login = login_item::status().is_enabled();
+            let open_at_login = login_item::status_with(&login_options()).is_enabled();
             handle.update(move |state, _| state.receive(read, open_at_login));
             let first = match inbox.recv_timeout(pause) {
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -385,6 +475,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rune::Env;
     use sample::{account, weekly};
 
     #[test]
@@ -413,6 +504,20 @@ mod tests {
         state.receive(Ok(vec![codex()]), false);
         assert_eq!(drivers(&state), ["codex"]);
         assert_eq!(state.failure, None);
+    }
+
+    #[test]
+    fn the_menu_in_the_panel_answers_once() {
+        let app = app().in_window_popup_menus(true);
+        let mut panel = app.headless_runtime(panel::WINDOW, Env::new(true, 1.0));
+        let is_open = |state: &State| state.menu.as_ref().is_some_and(PopupMenuRequest::is_open);
+
+        panel.click("settings");
+        assert!(is_open(&panel.state));
+
+        panel.click("menu-Dark");
+        assert_eq!(panel.state.scheme, ColorScheme::Dark);
+        assert!(!is_open(&panel.state));
     }
 
     #[test]
