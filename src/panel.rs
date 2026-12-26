@@ -1,13 +1,26 @@
 use crate::{
-    State,
+    LINUX, State,
     brand::Brand,
     limits::Failure,
     usage::{self, Limit, MINUTE, Part, STALE_AFTER, Section, Severity, span},
 };
-use rune::{Color, Cx, El, Icon, ScrollSpec, SystemMaterial, TextStyle, col, el, icon, row, text};
+use rune::{
+    Align, Color, Cx, El, HasPopup, Icon, PopupEntry, PopupItem, PopupMenu, ScrollSpec, Side,
+    SystemMaterial, TextStyle, Tx, col, el, icon, row, text,
+};
 
 pub const WIDTH: f32 = 359.0;
-pub const RADIUS: f32 = 16.0;
+pub const RADIUS: f32 = if LINUX { 15.0 } else { 16.0 };
+const MARGINS: [f32; 4] = if LINUX {
+    [6.0, 8.0, 26.0, 20.0]
+} else {
+    [0.0; 4]
+};
+pub const WINDOW: (f32, f32) = (
+    WIDTH + MARGINS[1] + MARGINS[3],
+    if LINUX { 1000.0 } else { 400.0 },
+);
+const MENU_ROOM: f32 = 380.0;
 
 const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(16.9);
 const BUTTON: TextStyle = TextStyle::new(13.0, 500.0).lh(16.9);
@@ -23,6 +36,10 @@ const GAUGE: f32 = 12.0;
 static DOTS: Icon = Icon::svg(
     "dots",
     r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="3" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="13" cy="8" r="1.3"/></svg>"#,
+);
+static CHECK: Icon = Icon::svg(
+    "check",
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
 );
 
 #[derive(Clone, Copy)]
@@ -52,10 +69,11 @@ impl Theme {
             track: ink.alpha(pick(0.14, 0.13)),
             line: shade(0.1),
             hover: shade(pick(0.1, 0.07)),
-            surface: if dark {
-                Color::srgb(0x242529).alpha(0.84)
-            } else {
-                Color::srgb(0xf7f7f9).alpha(0.88)
+            surface: match (LINUX, dark) {
+                (true, true) => Color::srgb(0x36363a),
+                (true, false) => Color::WHITE,
+                (false, true) => Color::srgb(0x242529).alpha(0.84),
+                (false, false) => Color::srgb(0xf7f7f9).alpha(0.88),
             },
             edge: Color::WHITE.alpha(pick(0.2, 0.7)),
             on_ink: Color::srgb(if dark { 0x1b1b1d } else { 0xffffff }),
@@ -80,6 +98,15 @@ impl Theme {
 
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let theme = Theme::new(state.scheme.is_dark(cx.system_dark()));
+    let mut scale = 1.0;
+    if LINUX {
+        scale = cx.system_text_scale();
+        if let Some((width, height)) = state.max_size {
+            scale = scale.min(width / WINDOW.0).min(height / MENU_ROOM);
+        }
+        cx.zoom(scale);
+        cx.press_on_return();
+    }
     let now = cx.unix_ms();
     cx.wake_at_unix(now + MINUTE);
     let checked_at = state
@@ -94,10 +121,9 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .label("t3-usage")
         .w(WIDTH)
         .radius(RADIUS)
-        .fill(theme.surface)
-        .border(0.5, theme.edge);
-    if let Some(max_height) = state.max_height {
-        panel = panel.max_h(max_height);
+        .fill(theme.surface);
+    if let Some((_, max_height)) = state.max_size {
+        panel = panel.max_h(max_height / scale - MARGINS[0] - MARGINS[2]);
     }
     if let Some(failure) = state.failure {
         panel = panel.child(notice(failure, &theme));
@@ -135,16 +161,139 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         Some(at) => Some(checked(now - at)),
         None => loading.then(|| "Checking…".into()),
     };
-    el().radius(RADIUS)
-        .system_material(SystemMaterial::Popover)
-        .child(
-            panel
-                .children((!loading).then(|| line(&theme).key("rule")))
-                .child(footer(status, &theme)),
-        )
+    let menu = state.menu.as_ref().filter(|menu| menu.is_open());
+    let panel = panel
+        .children((!loading).then(|| line(&theme).key("rule")))
+        .child(footer(status, menu.is_some(), &theme));
+    let root = if LINUX {
+        el().child(framed(panel, menu.is_some(), scale, &theme))
+    } else {
+        el().radius(RADIUS)
+            .system_material(SystemMaterial::Popover)
+            .child(panel.border(0.5, theme.edge))
+    };
+    root.children(menu.map(|request| menu_over(request.menu(), &theme)))
 }
 
-fn footer(status: Option<String>, theme: &Theme) -> El {
+fn framed(panel: El, menu_open: bool, scale: f32, theme: &Theme) -> El {
+    let [top, right, bottom, left] = MARGINS;
+    let alphas = if theme.dark {
+        [0.06, 0.35, 0.3]
+    } else {
+        [0.0, 0.08, 0.18]
+    };
+    col()
+        .absolute(0.0, 0.0)
+        .pt(top)
+        .pr(right)
+        .pb(bottom)
+        .pl(left)
+        .min_h(if menu_open { MENU_ROOM } else { 0.0 })
+        .on_layout_tx(move |state: &mut State, [_, _, width, height], tx| {
+            let size = (width * scale, height * scale);
+            state.size = Some(size);
+            tx.resize_window_instant(size);
+        })
+        .child(raised(panel, [1.0, 6.0, 20.0], alphas))
+}
+
+fn raised(surface: El, [line, y, blur]: [f32; 3], [inner, outer, shadow]: [f32; 3]) -> El {
+    surface
+        .border(line, Color::WHITE.alpha(inner))
+        .outline(line, 0.0, Color::BLACK.alpha(outer))
+        .shadow(y, blur, Color::BLACK.alpha(shadow))
+}
+
+fn menu_over(menu: &PopupMenu, theme: &Theme) -> El {
+    let (surface, alphas) = if theme.dark {
+        (0x323338, [0.16, 0.6, 0.4])
+    } else {
+        (0xfdfdfe, [0.0, 0.18, 0.2])
+    };
+    let list = col()
+        .key("menu")
+        .role("menu")
+        .label("Settings")
+        .anchored("settings", Side::Top, Align::End, 6.0)
+        .modal_tx(true, |_: &mut State, tx| tx.resolve_popup_menu(None))
+        .focus_group()
+        .focus_return("settings")
+        .min_w(182.0)
+        .padding(5.0)
+        .radius(10.0)
+        .fill(Color::srgb(surface))
+        .children(menu.entries().iter().map(|entry| menu_entry(entry, theme)));
+    raised(list, [0.5, 10.0, 30.0], alphas)
+}
+
+fn menu_entry(entry: &PopupEntry, theme: &Theme) -> El {
+    let separator = || line(theme).mx(10.0).my(5.0);
+    match entry {
+        PopupEntry::Item(item) => menu_item(item, theme),
+        PopupEntry::Submenu { title, menu, .. } => col()
+            .role("group")
+            .label(title.as_str())
+            .child(
+                text(title.as_str())
+                    .font(SMALL)
+                    .color(theme.soft)
+                    .px(10.0)
+                    .py(4.0)
+                    .a11y_hidden(),
+            )
+            .children(menu.entries().iter().map(|entry| menu_entry(entry, theme)))
+            .child(separator()),
+        _ => separator(),
+    }
+}
+
+fn menu_item(item: &PopupItem, theme: &Theme) -> El {
+    let id = item.id().to_owned();
+    let choice = row()
+        .key(format!("menu-{id}"))
+        .label(item.title())
+        .py(5.0)
+        .pl(26.0)
+        .pr(10.0)
+        .radius(5.0)
+        .hover(theme.hover)
+        .focusable(true)
+        .keyboard_focus_only()
+        .focus_ring(2.0, -1.0, theme.ink)
+        .on_press(move |_: &mut State, tx: &mut Tx| tx.resolve_popup_menu(Some(&id)))
+        .child(text(item.title()).font(BODY).color(theme.ink));
+    let choice = match item.id() {
+        "open" | "quit" => choice.role("menuitem"),
+        "percentages" | "login" => choice.role("menuitemcheckbox").checked(item.is_checked()),
+        _ => choice.role("menuitemradio").checked(item.is_checked()),
+    };
+    let tick = || icon(&CHECK, 14.0).color(theme.ink).absolute(7.0, 6.0);
+    choice.children(item.is_checked().then(tick))
+}
+
+fn footer(status: Option<String>, menu_open: bool, theme: &Theme) -> El {
+    let mut settings = row()
+        .key("settings")
+        .role("button")
+        .label("Settings")
+        .size(28.0, 28.0)
+        .center()
+        .radius(6.0)
+        .hover_group()
+        .hover(theme.hover)
+        .focusable(true)
+        .keyboard_focus_only()
+        .focus_ring(2.0, -1.0, theme.ink)
+        .on_press(State::open_menu);
+    if LINUX {
+        settings = settings.has_popup(HasPopup::Menu).expanded(menu_open);
+    }
+    let dots = icon(&DOTS, 16.0).group_color(theme.ink);
+    let settings = if menu_open {
+        settings.fill(theme.hover).child(dots.color(theme.ink))
+    } else {
+        settings.child(dots.color(theme.soft))
+    };
     row()
         .key("footer")
         .h(44.0)
@@ -153,22 +302,7 @@ fn footer(status: Option<String>, theme: &Theme) -> El {
         .items_center()
         .children(status.map(|status| text(status).font(SMALL).color(theme.soft)))
         .child(el().grow(1.0))
-        .child(
-            row()
-                .key("settings")
-                .role("button")
-                .label("Settings")
-                .size(28.0, 28.0)
-                .center()
-                .radius(6.0)
-                .hover_group()
-                .hover(theme.hover)
-                .focusable(true)
-                .keyboard_focus_only()
-                .focus_ring(2.0, -1.0, theme.ink)
-                .on_press(State::open_menu)
-                .child(icon(&DOTS, 16.0).color(theme.soft).group_color(theme.ink)),
-        )
+        .child(settings)
 }
 
 fn checked(age: i64) -> String {

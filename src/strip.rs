@@ -15,13 +15,19 @@ pub struct Reading<'a> {
     pub dim: bool,
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn icons(readings: &[Reading], percentages: bool) -> Result<[TrayIcon; 2], ImageError> {
     let font: Option<Arc<[u8]>> = fs::read(FONT).ok().map(Arc::from);
     let draw = |dark| -> Result<TrayIcon, ImageError> {
         let (width, body) = if percentages && font.is_some() && !readings.is_empty() {
             numbers(readings, dark)
         } else {
-            levels(readings, dark)
+            let (width, body) = levels(readings, dark, 0.15);
+            let scale = HEIGHT / 16.0;
+            (
+                width * scale,
+                format!(r#"<g transform="scale({scale})">{body}</g>"#),
+            )
         };
         let (width, fill) = (width.ceil(), ink(dark));
         let svg = format!(
@@ -121,14 +127,31 @@ fn glyph(character: char, center: f32, weight: u16) -> String {
     )
 }
 
-fn levels(readings: &[Reading], dark: bool) -> (f32, String) {
+#[cfg(not(target_os = "macos"))]
+pub fn tile(readings: &[Reading]) -> Result<TrayIcon, ImageError> {
+    let (width, body) = levels(readings, true, 0.22);
+    let scale = (16.0 / width).min(1.0);
+    let x = (16.0 - width * scale) / 2.0 - 0.5;
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><rect width="16" height="16" rx="3.8" fill="#3d3d43"/><g transform="translate({x} 0) scale({scale} 1)">{body}</g></svg>"##
+    );
+    let raster = |size| svg_rgba_with_options(svg.as_bytes(), &SvgRasterOptions::new(size));
+    let (w, h, pixels) = raster(16)?;
+    [20, 24, 32, 40, 48]
+        .into_iter()
+        .try_fold(TrayIcon::rgba(w, h, pixels), |icon, size| {
+            let (w, h, pixels) = raster(size)?;
+            Ok(icon.with_rgba(w, h, pixels))
+        })
+}
+
+fn levels(readings: &[Reading], dark: bool, track_opacity: f32) -> (f32, String) {
     let bars = if readings.is_empty() {
         3
     } else {
         readings.len()
     };
-    let scale = HEIGHT / 16.0;
-    let mut body = format!(r#"<g transform="scale({scale})">"#);
+    let mut body = String::new();
     for index in 0..bars {
         let x = 2.5 + index as f32 * 4.0;
         let bar = |height: f32, fill: &str, opacity: f32| {
@@ -144,7 +167,7 @@ fn levels(readings: &[Reading], dark: bool) -> (f32, String) {
         let color = reading.severity.color(dark).hex();
         let track = match reading.severity {
             Severity::Out => bar(10.0, &color, 0.55),
-            _ => bar(10.0, ink(dark), 0.15),
+            _ => bar(10.0, ink(dark), track_opacity),
         };
         let level = match reading.left {
             0 => String::new(),
@@ -152,5 +175,5 @@ fn levels(readings: &[Reading], dark: bool) -> (f32, String) {
         };
         body += &dimmed(reading, &(track + &level));
     }
-    ((4 + 4 * bars) as f32 * scale, body + "</g>")
+    ((4 + 4 * bars) as f32, body)
 }

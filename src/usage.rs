@@ -236,7 +236,7 @@ fn limit(accounts: &[&Account], pool: Pool, now: i64) -> Limit {
                 total += weight;
             }
         }
-        (total > 0.0).then(|| sum / total)
+        (total > 0.0).then_some(sum / total)
     };
     let left = percent_left(mean(&|window| Some(window.used)).unwrap_or(0.0));
     Limit {

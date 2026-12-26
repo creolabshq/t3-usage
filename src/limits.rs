@@ -3,12 +3,18 @@ use rune_time::parse_rfc3339;
 use std::{
     env,
     io::{self, ErrorKind},
+    path::Path,
     process::{Command, Output, Stdio},
     sync::mpsc,
     thread,
     time::Duration,
 };
 
+const COMMANDS: &[&str] = if cfg!(target_os = "linux") {
+    &[".t3/bin/t3", ".local/bin/t3"]
+} else {
+    &[".t3/bin/t3"]
+};
 const COMMAND_NOT_FOUND: i32 = 127;
 const DEADLINE: Duration = Duration::from_secs(60);
 
@@ -50,8 +56,19 @@ pub enum Failure {
 
 pub fn read() -> Result<Vec<Account>, Failure> {
     let home = env::home_dir().ok_or(Failure::NotInstalled)?;
-    let mut command = Command::new(home.join(".t3/bin/t3"));
-    let output = run(command.args(["usage", "limits"]), DEADLINE);
+    let mut failure = Failure::NotInstalled;
+    for command in COMMANDS {
+        match report(&home.join(command)) {
+            Err(Failure::NotInstalled) => {}
+            Err(other) => failure = other,
+            accounts => return accounts,
+        }
+    }
+    Err(failure)
+}
+
+fn report(command: &Path) -> Result<Vec<Account>, Failure> {
+    let output = run(Command::new(command).args(["usage", "limits"]), DEADLINE);
     let output = output.map_err(|error| match error.kind() {
         ErrorKind::NotFound => Failure::NotInstalled,
         _ => Failure::Unreadable,
