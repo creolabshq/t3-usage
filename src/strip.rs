@@ -100,7 +100,7 @@ fn dimmed(reading: &Reading, content: &str) -> String {
 fn mark(reading: &Reading, x: f32, dark: bool) -> String {
     match reading.brand {
         Some(brand) => {
-            let color = brand.color(dark).hex();
+            let color = brand.bar_color(dark).hex();
             brand.logo.body.replacen(
                 "<svg",
                 &format!(r#"<svg x="{x}" y="2" width="{LOGO}" height="{LOGO}" fill="{color}""#),

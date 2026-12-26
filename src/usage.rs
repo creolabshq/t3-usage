@@ -256,11 +256,7 @@ fn part(window: &Window, now: i64) -> Part {
     let left = percent_left(window.used);
     let time_left = time_left(window, now);
     let severity = severity(left, time_left);
-    let returns = if severity == Severity::Out {
-        "back"
-    } else {
-        "resets"
-    };
+    let returns = if left == 0 { "back" } else { "resets" };
     Part {
         left,
         severity,
@@ -273,7 +269,7 @@ fn part(window: &Window, now: i64) -> Part {
         runs_out: window
             .minutes
             .zip(time_left)
-            .filter(|_| severity == Severity::Short)
+            .filter(|_| severity != Severity::Fine && left > 0)
             .map(|(minutes, time_left)| {
                 let elapsed = minutes * (1.0 - time_left / 100.0);
                 let lasts = elapsed * f64::from(left) / f64::from(100 - left);
@@ -302,7 +298,7 @@ fn severity(left: u8, time_left: Option<f64>) -> Severity {
     let left = f64::from(left);
     if left <= 10.0 && left < time_left {
         Severity::Out
-    } else if time_left - left >= 10.0 {
+    } else if left < time_left * 0.9 {
         Severity::Short
     } else {
         Severity::Fine
@@ -433,8 +429,8 @@ mod tests {
     fn severity_compares_what_is_left_with_the_time_left() {
         assert_eq!(severity(10, Some(10.1)), Severity::Out);
         assert_eq!(severity(10, Some(10.0)), Severity::Fine);
-        assert_eq!(severity(11, Some(21.0)), Severity::Short);
-        assert_eq!(severity(11, Some(20.9)), Severity::Fine);
+        assert_eq!(severity(11, Some(12.3)), Severity::Short);
+        assert_eq!(severity(11, Some(12.2)), Severity::Fine);
         assert_eq!(severity(0, None), Severity::Out);
         assert_eq!(severity(1, None), Severity::Fine);
     }
@@ -452,6 +448,14 @@ mod tests {
                 Some("Runs out in about 1d 6h".into())
             )
         );
+        assert_eq!(
+            part(weekly(9, 9000)),
+            (
+                "resets in 6d 6h".into(),
+                Some("Runs out in about 1h 47m".into())
+            )
+        );
+        assert_eq!(part(weekly(0, 1988)), ("back in 1d 9h".into(), None));
         assert_eq!(part(weekly(92, 8800)), ("resets in 6d 2h".into(), None));
         assert_eq!(part(weekly(50, -20)), ("reset 20m ago".into(), None));
         assert_eq!(
