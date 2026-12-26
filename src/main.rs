@@ -232,17 +232,6 @@ impl State {
     }
 
     fn show(&mut self, token: Option<String>, tx: &mut Tx) {
-        self.place(tx);
-        let Some(Desktop { app, .. }) = &self.desktop else {
-            return;
-        };
-        match token {
-            Some(token) => app.activate(token),
-            None => app.open(),
-        }
-    }
-
-    fn place(&mut self, tx: &mut Tx) {
         let Some(Desktop { app, tray, .. }) = &self.desktop else {
             return;
         };
@@ -260,6 +249,16 @@ impl State {
             self.max_size = Some(max_size);
         }
         tray.set_highlighted(true);
+        let panel = app.clone();
+        let open = move || match token {
+            Some(token) => panel.activate(token),
+            None => panel.open(),
+        };
+        if LINUX {
+            app.update(move |_, _| open());
+        } else {
+            open();
+        }
         self.request(Request::Refresh);
     }
 
@@ -386,12 +385,8 @@ fn app() -> App<State> {
         .on_close(State::closed)
         .on_popup_menu(|state, menu, _| state.menu = Some(menu))
         .on_reopen(|state, _, tx| {
-            if LINUX {
-                state.place(tx);
-            } else {
-                state.show(None, tx);
-            }
-            !LINUX
+            state.show(None, tx);
+            true
         });
     if LINUX {
         app.resize_anchor(ResizeAnchor::TopRight)
