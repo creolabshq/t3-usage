@@ -2,6 +2,7 @@ use crate::{
     brand::Brand,
     limits::{Account, Kind, Window},
 };
+use rune::Color;
 use std::collections::BTreeMap;
 
 pub const MINUTE: i64 = 60_000;
@@ -12,6 +13,19 @@ pub enum Severity {
     Fine,
     Short,
     Out,
+}
+
+impl Severity {
+    pub fn color(self, dark: bool) -> Color {
+        Color::srgb(match (self, dark) {
+            (Self::Fine, true) => 0x58cf86,
+            (Self::Fine, false) => 0x1d9a4e,
+            (Self::Short, true) => 0xffb340,
+            (Self::Short, false) => 0xc87000,
+            (Self::Out, true) => 0xff776b,
+            (Self::Out, false) => 0xc92324,
+        })
+    }
 }
 
 pub struct Section<'a> {

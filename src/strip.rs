@@ -136,13 +136,9 @@ fn levels(readings: &[Reading], dark: bool) -> (f32, String) {
             body += &track;
             continue;
         };
-        let height = match reading.severity {
-            Severity::Out => 0.0,
-            _ => (f32::from(reading.left) / 10.0).max(2.5),
-        };
+        let height = (f32::from(reading.left) / 10.0).max(2.5);
         let y = 13.0 - height;
-        let fill = reading.brand.map(|brand| brand.color(dark).hex());
-        let fill = fill.as_deref().unwrap_or(ink(dark));
+        let fill = reading.severity.color(dark).hex();
         let level =
             format!(r#"<rect x="{x}" y="{y}" width="3" height="{height}" rx=".8" fill="{fill}"/>"#);
         body += &dimmed(reading, &(track + &level));

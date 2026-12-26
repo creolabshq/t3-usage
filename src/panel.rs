@@ -24,15 +24,15 @@ static DOTS: Icon = Icon::svg(
     r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="3" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="13" cy="8" r="1.3"/></svg>"#,
 );
 
+#[derive(Clone, Copy)]
 struct Theme {
     dark: bool,
+    fade: f32,
     ink: Color,
     soft: Color,
     track: Color,
     line: Color,
     hover: Color,
-    short: Color,
-    out: Color,
     surface: Color,
     edge: Color,
     on_ink: Color,
@@ -45,13 +45,12 @@ impl Theme {
         let shade = |alpha| if dark { Color::WHITE } else { Color::BLACK }.alpha(alpha);
         Self {
             dark,
+            fade: 1.0,
             ink,
             soft: ink.alpha(pick(0.66, 0.68)),
             track: ink.alpha(pick(0.14, 0.13)),
             line: shade(0.1),
             hover: shade(pick(0.1, 0.07)),
-            short: Color::srgb(if dark { 0xffb340 } else { 0xb86200 }),
-            out: Color::srgb(if dark { 0xff776b } else { 0xc92324 }),
             surface: if dark {
                 Color::srgb(0x242529).alpha(0.84)
             } else {
@@ -59,6 +58,21 @@ impl Theme {
             },
             edge: Color::WHITE.alpha(pick(0.2, 0.7)),
             on_ink: Color::srgb(if dark { 0x1b1b1d } else { 0xffffff }),
+        }
+    }
+
+    fn faded(self) -> Self {
+        Self {
+            fade: 0.5,
+            ink: self.soft,
+            ..self
+        }
+    }
+
+    fn figure(&self, severity: Severity) -> Color {
+        match severity {
+            Severity::Out => severity.color(self.dark),
+            _ => self.ink,
         }
     }
 }
@@ -95,7 +109,8 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
             let age = now - section.checked_at;
             let lags = checked_at.is_some_and(|newest| newest - section.checked_at > STALE_AFTER);
             let dim = state.failure.is_some() || age > STALE_AFTER;
-            account(section, lags.then(|| checked(age)), dim, &theme)
+            let theme = if dim { theme.faded() } else { theme };
+            account(section, lags.then(|| checked(age)), &theme)
         });
         panel = panel.child(
             col()
@@ -115,9 +130,8 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         );
     }
     let status = match checked_at {
-        Some(at) => checked(now - at),
-        None if state.failure.is_none() => "Checking…".into(),
-        None => String::new(),
+        Some(at) => Some(checked(now - at)),
+        None => state.failure.is_none().then(|| "Checking…".into()),
     };
     el().radius(RADIUS)
         .system_material(SystemMaterial::Popover)
@@ -128,14 +142,14 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         )
 }
 
-fn footer(status: String, theme: &Theme) -> El {
+fn footer(status: Option<String>, theme: &Theme) -> El {
     row()
         .key("footer")
         .h(44.0)
         .pl(20.0)
         .pr(14.0)
         .items_center()
-        .child(text(status).font(SMALL).color(theme.soft))
+        .children(status.map(|status| text(status).font(SMALL).color(theme.soft)))
         .child(el().grow(1.0))
         .child(
             row()
@@ -147,6 +161,8 @@ fn footer(status: String, theme: &Theme) -> El {
                 .radius(6.0)
                 .hover_group()
                 .hover(theme.hover)
+                .focusable(true)
+                .keyboard_focus_only()
                 .focus_ring(2.0, -1.0, theme.ink)
                 .on_press(State::open_menu)
                 .child(icon(&DOTS, 16.0).color(theme.soft).group_color(theme.ink)),
@@ -170,7 +186,7 @@ pub fn message(failure: Failure) -> [&'static str; 3] {
         ],
         Failure::NotRunning => [
             "T3 Code isn’t running",
-            "Open it to update.",
+            "Open it to get the latest limits.",
             "Open T3 Code",
         ],
         Failure::NoLimits => [
@@ -209,13 +225,15 @@ fn notice(failure: Failure, theme: &Theme) -> El {
                 .py(6.0)
                 .radius(6.0)
                 .fill(theme.ink)
+                .focusable(true)
+                .keyboard_focus_only()
                 .focus_ring(2.0, 2.0, theme.ink)
                 .on_press(State::open_t3_code)
                 .child(text(action).font(BUTTON).color(theme.on_ink)),
         )
 }
 
-fn account(section: &Section, checked: Option<String>, dim: bool, theme: &Theme) -> El {
+fn account(section: &Section, checked: Option<String>, theme: &Theme) -> El {
     let brand = Brand::of(section.driver);
     let color = brand.map_or(theme.ink, |brand| brand.color(theme.dark));
     let count = section.accounts.len();
@@ -237,10 +255,10 @@ fn account(section: &Section, checked: Option<String>, dim: bool, theme: &Theme)
                 .child(el().grow(1.0))
                 .children(aside.map(|aside| text(aside).font(SMALL).color(theme.soft))),
         )
-        .children(section.limits.iter().map(|item| limit(item, dim, theme)))
+        .children(section.limits.iter().map(|item| limit(item, theme)))
 }
 
-fn limit(limit: &Limit, dim: bool, theme: &Theme) -> El {
+fn limit(limit: &Limit, theme: &Theme) -> El {
     let count = limit.parts.len();
     let split = count > 1;
     let reset = limit
@@ -249,55 +267,53 @@ fn limit(limit: &Limit, dim: bool, theme: &Theme) -> El {
         .flatten()
         .next()
         .and_then(|part| part.reset.as_deref());
-    let value = if limit.severity == Severity::Out {
-        theme.out
-    } else {
-        theme.ink
-    };
-    let columns = count.min(COLUMNS);
+    let columns = if count == 4 { 2 } else { count.min(COLUMNS) };
     let cells = limit.parts.iter().enumerate().map(|(index, part)| {
         let label = if split {
             format!("{}, subscription {} of {count}", limit.label, index + 1)
         } else {
             limit.label.clone()
         };
-        cell(part.as_ref(), label, columns, dim, theme)
+        cell(part.as_ref(), label, columns, theme)
     });
-    col()
+    let head = row()
         .gap(8.0)
+        .items_baseline()
+        .child(text(limit.label.as_str()).font(BODY).color(theme.ink))
+        .children(
+            reset
+                .filter(|_| !split)
+                .map(|reset| text(reset).font(SMALL).color(theme.soft)),
+        )
+        .child(el().grow(1.0))
         .child(
             row()
-                .gap(8.0)
+                .gap(3.6)
                 .items_baseline()
-                .child(text(limit.label.as_str()).font(BODY).color(theme.ink))
-                .children(
-                    reset
-                        .filter(|_| !split)
-                        .map(|reset| text(reset).font(SMALL).color(theme.soft)),
-                )
-                .child(el().grow(1.0))
                 .child(
-                    row()
-                        .gap(3.6)
-                        .items_baseline()
-                        .child(text(format!("{}%", limit.left)).font(VALUE).color(value))
-                        .child(text("left").font(SMALL).color(theme.soft)),
-                ),
-        )
+                    text(format!("{}%", limit.left))
+                        .font(VALUE)
+                        .color(theme.figure(limit.severity)),
+                )
+                .child(text("left").font(SMALL).color(theme.soft)),
+        );
+    col()
+        .gap(8.0)
+        .child(if split { head } else { head.a11y_hidden() })
         .child(el().equal_columns(columns).gaps(12.0, 17.0).children(cells))
 }
 
-fn cell(part: Option<&Part>, label: String, columns: usize, dim: bool, theme: &Theme) -> El {
+fn cell(part: Option<&Part>, label: String, columns: usize, theme: &Theme) -> El {
     let Some(part) = part else {
-        return col()
-            .child(el().h(GAUGE))
-            .child(text("Not reported").font(SMALL).color(theme.soft).mt(8.0));
+        return row()
+            .h(GAUGE)
+            .items_center()
+            .child(text("Not reported").font(SMALL).color(theme.soft));
     };
-    let fade = if dim { 0.5 } else { 1.0 };
-    let fill = match part.severity {
-        Severity::Fine => theme.ink,
-        Severity::Short => theme.short,
-        Severity::Out => theme.out,
+    let fill = part.severity.color(theme.dark);
+    let rest = match part.severity {
+        Severity::Out => fill.alpha(0.35),
+        _ => theme.track,
     };
     let left = f64::from(part.left);
     let ticks = match columns {
@@ -307,10 +323,12 @@ fn cell(part: Option<&Part>, label: String, columns: usize, dim: bool, theme: &T
     };
     let lit = (left / 100.0 * f64::from(ticks)).round() as u8;
     let lit = lit.max(part.left.min(1));
-    let spoken = match &part.reset {
-        Some(reset) => format!("{left}% left, {reset}"),
-        None => format!("{left}% left"),
-    };
+    let spoken = [
+        Some(format!("{left}% left")),
+        part.reset.clone(),
+        part.runs_out.clone(),
+    ];
+    let spoken = spoken.into_iter().flatten().collect::<Vec<_>>().join(", ");
     let gauge = row()
         .role("meter")
         .label(label)
@@ -318,26 +336,30 @@ fn cell(part: Option<&Part>, label: String, columns: usize, dim: bool, theme: &T
         .a11y_value(spoken)
         .gap(3.0)
         .children((0..ticks).map(|tick| {
-            let color = if tick < lit { fill } else { theme.track };
-            el().w(4.0)
-                .h(GAUGE)
-                .radius(1.5)
-                .fill(color.alpha(color.a * fade))
-        }));
-    let note = |content: &str| text(content).font(SMALL).color(theme.ink).wrap();
+            let color = if tick < lit { fill } else { rest };
+            el().w(4.0).h(GAUGE).radius(1.5).fill(color)
+        }))
+        .opacity(theme.fade);
+    let note = |content: &str| {
+        text(content)
+            .font(FIGURE)
+            .color(theme.ink)
+            .wrap()
+            .a11y_hidden()
+    };
     let split = columns > 1;
     let mut cell = col().child(gauge);
     if split {
-        let figure = if part.severity == Severity::Out {
-            theme.out
-        } else {
-            theme.ink
-        };
         cell = cell.child(
             if columns < COLUMNS { row() } else { col() }
+                .a11y_hidden()
                 .mt(8.0)
                 .gaps(0.0, 6.3)
-                .child(text(format!("{}%", part.left)).font(FIGURE).color(figure))
+                .child(
+                    text(format!("{}%", part.left))
+                        .font(FIGURE)
+                        .color(theme.figure(part.severity)),
+                )
                 .children(
                     part.reset
                         .as_deref()

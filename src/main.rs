@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use strip::Reading;
-use usage::STALE_AFTER;
+use usage::{STALE_AFTER, Severity};
 
 const ID: &str = "com.joancaron.t3-usage.dev";
 const NAME: &str = "t3-usage";
@@ -113,11 +113,14 @@ impl State {
                 severity: lowest.severity,
                 dim: stale || self.failure.is_some(),
             });
-            summary.push(if stale {
-                format!("{title} {}% ({} ago)", lowest.left, usage::span(age))
-            } else {
-                format!("{title} {}%", lowest.left)
-            });
+            let mut spoken = format!("{title} {}%", lowest.left);
+            if lowest.severity == Severity::Short {
+                spoken += ", runs out before it resets";
+            }
+            if stale {
+                spoken += &format!(", {} ago", usage::span(age));
+            }
+            summary.push(spoken);
         }
         summary.extend(
             self.failure
@@ -126,7 +129,7 @@ impl State {
         if let Err(error) = set_icon(tray, &readings, !self.hide_percentages) {
             eprintln!("Couldn’t draw the menu bar item: {error}");
         }
-        let summary = summary.join(", ");
+        let summary = summary.join("; ");
         tray.set_accessibility_label(format!("{NAME}: {summary}"));
         tray.set_tooltip(summary);
     }
