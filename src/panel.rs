@@ -62,14 +62,6 @@ impl Theme {
     }
 }
 
-pub fn title<'a>(section: &Section<'a>) -> &'a str {
-    let name = section
-        .accounts
-        .iter()
-        .find_map(|account| account.name.as_deref());
-    Brand::of(section.driver).map_or_else(|| name.unwrap_or(section.driver), |brand| brand.name)
-}
-
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let theme = Theme::new(cx.system_dark());
     let now = cx.unix_ms();
@@ -236,7 +228,7 @@ fn account(section: &Section, checked: Option<String>, dim: bool, theme: &Theme)
                 .items_center()
                 .children(brand.map(|brand| icon(&brand.logo, 16.0).color(color)))
                 .child(
-                    text(title(section))
+                    text(section.title())
                         .font(HEADING)
                         .color(color)
                         .role("heading"),

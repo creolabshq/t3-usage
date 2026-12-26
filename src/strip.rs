@@ -6,6 +6,7 @@ const FONT: &str = "/System/Library/Fonts/SFNS.ttf";
 const HEIGHT: f32 = 17.0;
 const LOGO: f32 = 13.0;
 const DIGIT: f32 = 8.3;
+const NEUTRAL: u32 = 0x757578;
 
 pub struct Reading<'a> {
     pub title: &'a str,
@@ -38,8 +39,7 @@ pub fn icon(readings: &[Reading], percentages: bool) -> Result<TrayIcon, ImageEr
     let (w2, h2, pixels2) = raster(2.0)?;
     Ok(TrayIcon::rgba(w, h, pixels)
         .with_rgba(w2, h2, pixels2)
-        .point_size(width, HEIGHT)
-        .template(true))
+        .point_size(width, HEIGHT))
 }
 
 fn numbers(readings: &[Reading]) -> (f32, String) {
@@ -68,22 +68,25 @@ fn numbers(readings: &[Reading]) -> (f32, String) {
         let segment = match reading.severity {
             Severity::Fine => content,
             Severity::Short => format!(
-                r#"<rect x="{}" y=".625" width="{}" height="15.75" rx="7.875" fill="none" stroke="black" stroke-width="1.25"/>{content}"#,
+                r#"<rect x="{}" y=".625" width="{}" height="15.75" rx="7.875" fill="none" stroke="currentColor" stroke-width="1.25"/>{content}"#,
                 start + 0.625,
                 pill - 1.25,
             ),
             Severity::Out => format!(
-                r#"<mask id="out{index}"><rect x="{start}" width="{pill}" height="17" fill="white"/>{content}</mask><rect x="{start}" width="{pill}" height="17" rx="8.5" mask="url(#out{index})"/>"#,
+                r#"<mask id="out{index}"><rect x="{start}" width="{pill}" height="17" fill="white"/><g fill="black">{content}</g></mask><rect x="{start}" width="{pill}" height="17" rx="8.5" mask="url(#out{index})"/>"#,
             ),
         };
-        body += &faded(reading.dim, &segment);
+        body += &tinted(Some(reading), &segment);
     }
     (width, body)
 }
 
-fn faded(dim: bool, content: &str) -> String {
-    let opacity = if dim { 0.45 } else { 1.0 };
-    format!(r#"<g opacity="{opacity}">{content}</g>"#)
+fn tinted(reading: Option<&Reading>, content: &str) -> String {
+    let brand = reading.and_then(|reading| reading.brand);
+    let color = brand.map_or(NEUTRAL, |brand| brand.bar);
+    let dim = reading.is_some_and(|reading| reading.dim);
+    let opacity = if dim { 0.6 } else { 1.0 };
+    format!(r##"<g color="#{color:06x}" fill="currentColor" opacity="{opacity}">{content}</g>"##)
 }
 
 fn mark(reading: &Reading, x: f32) -> String {
@@ -119,13 +122,13 @@ fn levels(readings: &[Reading]) -> (f32, String) {
         let x = 2.5 + index as f32 * 4.0;
         let reading = readings.get(index);
         let mut bar =
-            format!(r#"<rect x="{x}" y="3" width="3" height="10" rx=".8" opacity=".22"/>"#);
+            format!(r#"<rect x="{x}" y="3" width="3" height="10" rx=".8" opacity=".35"/>"#);
         if let Some(reading) = reading.filter(|reading| reading.severity != Severity::Out) {
             let height = (f32::from(reading.left) / 10.0).max(2.5);
             let y = 13.0 - height;
             bar += &format!(r#"<rect x="{x}" y="{y}" width="3" height="{height}" rx=".8"/>"#);
         }
-        body += &faded(reading.is_none_or(|reading| reading.dim), &bar);
+        body += &tinted(reading, &bar);
     }
     ((4 + 4 * bars) as f32 * scale, body + "</g>")
 }

@@ -94,7 +94,7 @@ impl State {
             let Some(lowest) = section.lowest() else {
                 continue;
             };
-            let title = panel::title(section);
+            let title = section.title();
             let age = now - section.checked_at;
             let stale = age > STALE_AFTER;
             readings.push(Reading {

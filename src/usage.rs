@@ -1,4 +1,8 @@
-use crate::limits::{Account, Kind, Window};
+use crate::{
+    brand::Brand,
+    limits::{Account, Kind, Window},
+};
+use std::collections::BTreeMap;
 
 pub const MINUTE: i64 = 60_000;
 pub const STALE_AFTER: i64 = 15 * MINUTE;
@@ -32,7 +36,15 @@ pub struct Part {
     pub runs_out: Option<String>,
 }
 
-impl Section<'_> {
+impl<'a> Section<'a> {
+    pub fn title(&self) -> &'a str {
+        let name = self
+            .accounts
+            .iter()
+            .find_map(|account| account.name.as_deref());
+        Brand::of(self.driver).map_or_else(|| name.unwrap_or(self.driver), |brand| brand.name)
+    }
+
     pub fn lowest(&self) -> Option<&Limit> {
         let main = self.limits.iter().filter(|limit| !is_side(&limit.id));
         main.min_by_key(|limit| limit.left)
@@ -47,17 +59,11 @@ fn is_side(id: &str) -> bool {
 }
 
 pub fn sections(accounts: &[Account], now: i64) -> Vec<Section<'_>> {
-    let mut drivers: Vec<(&str, Vec<&Account>)> = Vec::new();
+    let mut drivers: BTreeMap<&str, Vec<&Account>> = BTreeMap::new();
     for account in accounts {
-        match drivers
-            .iter_mut()
-            .find(|(driver, _)| *driver == account.driver)
-        {
-            Some((_, members)) => members.push(account),
-            None => drivers.push((&account.driver, vec![account])),
-        }
+        drivers.entry(&account.driver).or_default().push(account);
     }
-    drivers
+    let mut sections: Vec<Section> = drivers
         .into_iter()
         .map(|(driver, mut accounts)| {
             let first = accounts
@@ -86,7 +92,9 @@ pub fn sections(accounts: &[Account], now: i64) -> Vec<Section<'_>> {
                 accounts,
             }
         })
-        .collect()
+        .collect();
+    sections.sort_by_cached_key(|section| section.title().to_lowercase());
+    sections
 }
 
 fn rank<'a>(driver: &str, window: &'a Window) -> (bool, &'a str, Kind, &'a str) {
@@ -372,6 +380,22 @@ mod tests {
             parts(&limits[1]),
             ["64% resets in 2d 2h", "85% resets in 3d 14h"]
         );
+    }
+
+    #[test]
+    fn providers_follow_the_alphabet() {
+        let named = |driver, name: &str| Account {
+            name: Some(name.into()),
+            ..account(driver, 1, 5, [weekly(50, 3000)])
+        };
+        let accounts = [
+            named("codex", "Work"),
+            named("grok", "beta"),
+            named("claudeAgent", "Personal"),
+        ];
+        let sections = sections(&accounts, now());
+        let titles = sections.iter().map(Section::title).collect::<Vec<_>>();
+        assert_eq!(titles, ["beta", "Claude", "Codex"]);
     }
 
     #[test]

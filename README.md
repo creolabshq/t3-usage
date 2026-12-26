@@ -4,7 +4,7 @@ See what is left on your AI agent subscriptions, in the macOS menu bar.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/panel-dark.png">
-  <img src="docs/panel-light.png" width="360" alt="The panel with sample data. Two Claude subscriptions have 19% of the week left in total, Codex has nothing left for a day, and Antigravity has 64% of its session left.">
+  <img src="docs/panel-light.png" width="360" alt="The panel with sample data. Antigravity has 64% of its session left, two Claude subscriptions have 19% of the week left in total, and Codex has nothing left for a day.">
 </picture>
 
 t3-usage shows the limits that [T3 Code](https://github.com/pingdotgg/t3code) already tracks for Claude, Codex, Antigravity and other providers. It reads them from T3 Code every five minutes and makes no network requests of its own.
@@ -13,7 +13,7 @@ t3-usage shows the limits that [T3 Code](https://github.com/pingdotgg/t3code) al
 
 ## In the menu bar
 
-You see one number for each provider: what is left of its lowest limit. Limits that cover only some models, such as Fable, stay in the panel unless the provider has no other limit.
+You see one number for each provider, in the color of that provider: what is left of its lowest limit. Limits that cover only some models, such as Fable, stay in the panel unless the provider has no other limit.
 
 - **Outlined**: at this pace, the limit runs out before it resets.
 - **Filled**: the limit is used up, or almost.
