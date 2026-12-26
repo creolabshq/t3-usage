@@ -237,22 +237,26 @@ impl State {
         };
         let (width, height) = self.size.unwrap_or(panel::WINDOW);
         let place = if LINUX { corner(width) } else { below(tray) };
-        if let Some((position, max_size)) = place {
-            #[cfg(target_os = "linux")]
-            if let Err(error) = x11::claim_position(position) {
-                eprintln!("Couldn’t place the panel: {error}");
-            }
+        if let Some((_, max_size)) = place {
             if LINUX {
-                tx.resize_window_instant((width, height.min(max_size.1)));
+                tx.resize_window_instant((width.min(max_size.0), height.min(max_size.1)));
             }
-            app.set_position(position);
             self.max_size = Some(max_size);
         }
         tray.set_highlighted(true);
         let panel = app.clone();
-        let open = move || match token {
-            Some(token) => panel.activate(token),
-            None => panel.open(),
+        let open = move || {
+            if let Some((position, _)) = place {
+                #[cfg(target_os = "linux")]
+                if let Err(error) = x11::claim_position(position) {
+                    eprintln!("Couldn’t place the panel: {error}");
+                }
+                panel.set_position(position);
+            }
+            match token {
+                Some(token) => panel.activate(token),
+                None => panel.open(),
+            }
         };
         if LINUX {
             app.update(move |_, _| open());
@@ -323,7 +327,7 @@ fn corner(width: f32) -> Option<((i32, i32), (f32, f32))> {
     let primary = displays.iter().find(|display| display.primary);
     let display = primary.or(displays.first())?;
     let ((left, top), (area_width, area_height)) = display.work_area();
-    let width = (f64::from(width) * display.scale) as i32;
+    let width = ((f64::from(width) * display.scale).round() as i32).min(area_width as i32);
     let points = |pixels: u32| (f64::from(pixels) / display.scale) as f32;
     Some((
         (left + area_width as i32 - width, top),
