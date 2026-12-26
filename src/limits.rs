@@ -56,10 +56,15 @@ pub enum Failure {
 
 pub fn read() -> Result<Vec<Account>, Failure> {
     let home = env::home_dir().ok_or(Failure::NotInstalled)?;
-    let mut reports = COMMANDS.iter().map(|command| report(&home.join(command)));
-    reports
-        .find(|report| !matches!(report, Err(Failure::NotInstalled)))
-        .unwrap_or(Err(Failure::NotInstalled))
+    let mut failure = Failure::NotInstalled;
+    for command in COMMANDS {
+        match report(&home.join(command)) {
+            Err(Failure::NotInstalled) => {}
+            Err(other) => failure = other,
+            accounts => return accounts,
+        }
+    }
+    Err(failure)
 }
 
 fn report(command: &Path) -> Result<Vec<Account>, Failure> {
