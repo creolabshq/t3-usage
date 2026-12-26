@@ -1,0 +1,359 @@
+#![forbid(unsafe_code)]
+
+mod brand;
+mod limits;
+mod panel;
+mod sample;
+mod strip;
+mod usage;
+
+use limits::{Account, Failure};
+use rune::{
+    App, AppHandle, AppSpec, Key, KeyEvent, PopupItem, PopupMenu, Tray, TrayEvent, TraySpec, Tx,
+    WindowOptions,
+    login_item::{self, LoginItemStatus},
+    prefs::Prefs,
+};
+use std::{
+    process::Command,
+    sync::mpsc::{self, RecvTimeoutError, Sender},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use strip::Reading;
+
+const ID: &str = "com.joancaron.t3-usage.dev";
+const NAME: &str = "t3-usage";
+const PERCENTAGES: &str = "show_percentages";
+const REFRESH: Duration = Duration::from_secs(5 * 60);
+const REOPEN: Duration = Duration::from_millis(300);
+const RETRY: Duration = Duration::from_secs(60);
+const MARGIN: f32 = 10.0;
+const DAY: i64 = 24 * 60 * usage::MINUTE;
+
+#[derive(Default)]
+struct State {
+    accounts: Vec<Account>,
+    failure: Option<Failure>,
+    hide_percentages: bool,
+    open_at_login: bool,
+    closed_at: Option<Instant>,
+    max_height: Option<f32>,
+    desktop: Option<Desktop>,
+}
+
+struct Desktop {
+    app: AppHandle<State>,
+    tray: Tray,
+    prefs: Prefs,
+    requests: Sender<Request>,
+}
+
+enum Request {
+    Refresh,
+    OpenAtLogin(bool),
+}
+
+impl State {
+    fn receive(&mut self, read: Result<Vec<Account>, Failure>, open_at_login: bool) {
+        self.open_at_login = open_at_login;
+        self.failure = read.as_ref().err().copied();
+        for account in read.unwrap_or_default() {
+            match self
+                .accounts
+                .iter_mut()
+                .find(|known| known.id == account.id)
+            {
+                Some(known) => *known = account,
+                None => self.accounts.push(account),
+            }
+        }
+        let newest = self.accounts.iter().map(|account| account.checked_at).max();
+        self.accounts
+            .retain(|account| newest.is_some_and(|newest| newest - account.checked_at < DAY));
+        if self.accounts.is_empty() && self.failure.is_none() {
+            self.failure = Some(Failure::NoLimits);
+        }
+        self.draw_tray();
+    }
+
+    fn draw_tray(&self) {
+        let Some(Desktop { tray, .. }) = &self.desktop else {
+            return;
+        };
+        let sections = usage::sections(&self.accounts, now());
+        let readings: Vec<_> = sections
+            .iter()
+            .filter_map(|section| {
+                let lowest = section.lowest()?;
+                Some(Reading {
+                    title: panel::title(section),
+                    brand: brand::Brand::of(section.driver),
+                    left: lowest.left,
+                    severity: lowest.severity,
+                })
+            })
+            .collect();
+        let icon = strip::icon(&readings, !self.hide_percentages, self.failure.is_none());
+        if let Err(error) = icon.map(|icon| tray.set_icon(icon)) {
+            eprintln!("Couldn’t draw the menu bar item: {error}");
+        }
+        let summary: Vec<_> = readings
+            .iter()
+            .map(|reading| format!("{} {}%", reading.title, reading.left))
+            .chain(
+                self.failure
+                    .map(|failure| panel::message(failure)[0].into()),
+            )
+            .collect();
+        let summary = summary.join(", ");
+        tray.set_accessibility_label(format!("{NAME}: {summary}"));
+        tray.set_tooltip(summary);
+    }
+
+    fn open_menu(&mut self, tx: &mut Tx) {
+        let menu = PopupMenu::new()
+            .item(PopupItem::new("percentages", "Show percentages").checked(!self.hide_percentages))
+            .item(PopupItem::new("login", "Open at login").checked(self.open_at_login))
+            .separator()
+            .item(PopupItem::new("open", "Open T3 Code"))
+            .item(PopupItem::new("quit", "Quit t3-usage"));
+        tx.popup_menu(
+            menu,
+            "settings",
+            |state: &mut Self, picked, tx| match picked {
+                Some("percentages") => state.toggle_percentages(),
+                Some("login") => state.request(Request::OpenAtLogin(!state.open_at_login)),
+                Some("open") => state.open_t3_code(tx),
+                Some("quit") => tx.quit(),
+                _ => {}
+            },
+        );
+    }
+
+    fn toggle_percentages(&mut self) {
+        self.hide_percentages = !self.hide_percentages;
+        if let Some(desktop) = &mut self.desktop
+            && let Err(error) = desktop.prefs.set(PERCENTAGES, &!self.hide_percentages)
+        {
+            eprintln!("Couldn’t save the setting: {error}");
+        }
+        self.draw_tray();
+    }
+
+    fn open_t3_code(&mut self, tx: &mut Tx) {
+        if self.failure == Some(Failure::NotInstalled) {
+            tx.open_url("https://t3.codes/download").ok();
+        } else if let Err(error) = Command::new("open")
+            .args(["-b", "com.t3tools.t3code"])
+            .spawn()
+        {
+            eprintln!("Couldn’t open T3 Code: {error}");
+        }
+        tx.close_window();
+    }
+
+    fn request(&self, request: Request) {
+        if let Some(desktop) = &self.desktop {
+            desktop.requests.send(request).ok();
+        }
+    }
+
+    fn toggle(&mut self, tx: &mut Tx) {
+        let Some(desktop) = &self.desktop else { return };
+        if desktop.app.is_visible() {
+            tx.close_window();
+        } else if self.closed_at.is_none_or(|at| at.elapsed() > REOPEN) {
+            self.show();
+        }
+    }
+
+    fn show(&mut self) {
+        let Some(Desktop { app, tray, .. }) = &self.desktop else {
+            return;
+        };
+        if let Some((position, max_height)) = below(tray) {
+            app.set_position(position);
+            self.max_height = Some(max_height);
+        }
+        tray.set_highlighted(true);
+        app.open();
+        self.request(Request::Refresh);
+    }
+
+    fn closed(&mut self, _: &mut Tx) {
+        self.closed_at = Some(Instant::now());
+        if let Some(desktop) = &self.desktop {
+            desktop.tray.set_highlighted(false);
+        }
+    }
+
+    fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        match event.key {
+            Key::Escape | Key::Command('w') => tx.close_window(),
+            Key::Command('q') => tx.quit(),
+            _ => return false,
+        }
+        true
+    }
+}
+
+fn below(tray: &Tray) -> Option<((i32, i32), f32)> {
+    let [x, y, width, height] = tray.rect()?;
+    let center = x + width / 2;
+    let display = rune::displays().into_iter().find(|display| {
+        let (left, top) = display.position;
+        (left..left + display.size.0 as i32).contains(&center)
+            && (top..top + display.size.1 as i32).contains(&y)
+    })?;
+    let pixels = |points: f32| (f64::from(points) * display.scale) as i32;
+    let panel = pixels(panel::WIDTH);
+    let ((area_left, area_top), (area_width, area_height)) = display.work_area();
+    let (first, last) = (
+        area_left + pixels(MARGIN),
+        area_left + area_width as i32 - panel - pixels(MARGIN),
+    );
+    let top = (y + height).max(area_top) + pixels(6.0);
+    let room = area_top + area_height as i32 - top - pixels(MARGIN);
+    Some((
+        ((center - panel / 2).min(last).max(first), top),
+        (f64::from(room) / display.scale) as f32,
+    ))
+}
+
+fn set_open_at_login(enabled: bool) {
+    let result = match login_item::set_enabled(enabled) {
+        Ok(LoginItemStatus::RequiresApproval) => login_item::open_settings(),
+        other => other.map(drop),
+    };
+    if let Err(error) = result {
+        eprintln!("Couldn’t change Open at login: {error}");
+    }
+}
+
+fn now() -> i64 {
+    let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);
+    since_epoch.map_or(0, |since_epoch| since_epoch.as_millis() as i64)
+}
+
+fn app() -> App<State> {
+    let spec = AppSpec {
+        families: ("system-ui, sans-serif", "monospace"),
+        on_key: Some(State::key),
+        scenes: sample::SCENES,
+        ..AppSpec::new(NAME, (panel::WIDTH, 400.0), State::default, panel::view)
+    };
+    App::new(spec)
+        .window_options(
+            WindowOptions::launcher_panel()
+                .macos(|macos| macos.corner_radius(panel::RADIUS).shadow(true)),
+        )
+        .fit_content_height()
+        .accessory()
+        .keep_running()
+        .on_focus(|_, focused, tx| {
+            if !focused {
+                tx.close_window();
+            }
+        })
+        .on_close(State::closed)
+        .on_reopen(|state, _, _| {
+            state.show();
+            true
+        })
+}
+
+fn main() {
+    let app = app();
+    if rune::is_headless() {
+        return app.run();
+    }
+    rune::set_app_id(ID);
+    if !rune::single_instance(ID) {
+        return;
+    }
+    let handle = app.handle();
+    let clicks = handle.clone();
+    let icon = strip::icon(&[], false, false).expect("the empty strip is a fixed drawing");
+    let tray = Tray::new(TraySpec::new(ID, NAME, icon), move |event| {
+        if let TrayEvent::Activate { .. } | TrayEvent::MenuOpened = event {
+            clicks.update(State::toggle);
+        }
+    });
+    let tray = match tray {
+        Ok(tray) => tray,
+        Err(error) => {
+            eprintln!("Couldn’t add the menu bar item: {error}");
+            std::process::exit(1);
+        }
+    };
+    let prefs = Prefs::open(ID);
+    let (requests, inbox) = mpsc::channel();
+    let state = State {
+        hide_percentages: prefs.get(PERCENTAGES) == Some(false),
+        desktop: Some(Desktop {
+            app: handle.clone(),
+            tray,
+            prefs,
+            requests,
+        }),
+        ..State::default()
+    };
+    thread::spawn(move || {
+        loop {
+            let read = limits::read();
+            let pause = if read.is_ok() { REFRESH } else { RETRY };
+            let open_at_login = login_item::status().is_enabled();
+            handle.update(move |state, _| state.receive(read, open_at_login));
+            let first = match inbox.recv_timeout(pause) {
+                Err(RecvTimeoutError::Disconnected) => return,
+                request => request.ok(),
+            };
+            for request in first.into_iter().chain(inbox.try_iter()) {
+                if let Request::OpenAtLogin(enabled) = request {
+                    set_open_at_login(enabled);
+                }
+            }
+        }
+    });
+    app.with_state(state).run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sample::{account, weekly};
+
+    #[test]
+    fn a_missing_provider_keeps_its_last_value_for_a_day() {
+        let mut codex = account("codex", 1, 0, [weekly(92, 8800)]);
+        let antigravity = account("antigravity", 1, 0, [weekly(88, 6900)]);
+        let mut state = State::default();
+        let drivers = |state: &State| {
+            let accounts = state.accounts.iter();
+            accounts
+                .map(|account| account.driver.clone())
+                .collect::<Vec<_>>()
+        };
+
+        state.receive(Ok(vec![codex.clone(), antigravity]), false);
+        state.receive(Ok(vec![codex.clone()]), false);
+        assert_eq!(drivers(&state), ["codex", "antigravity"]);
+
+        state.receive(Err(Failure::NotRunning), false);
+        assert_eq!(drivers(&state), ["codex", "antigravity"]);
+        assert_eq!(state.failure, Some(Failure::NotRunning));
+
+        codex.checked_at += DAY;
+        state.receive(Ok(vec![codex]), false);
+        assert_eq!(drivers(&state), ["codex"]);
+        assert_eq!(state.failure, None);
+    }
+
+    #[test]
+    fn an_empty_report_says_so() {
+        let mut state = State::default();
+        state.receive(Ok(Vec::new()), false);
+        assert_eq!(state.failure, Some(Failure::NoLimits));
+    }
+}

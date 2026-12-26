@@ -1,0 +1,19 @@
+[package]
+name = "t3-usage"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+devtools = ["rune/devtools", "rune/png"]
+
+[dependencies]
+rune-json = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune-time = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+
+[dependencies.rune]
+git = "https://github.com/anomalyco/rune"
+rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75"
+default-features = false
+features = ["aat", "accessibility", "desktop-shell", "json", "metal-backend", "svg-text"]

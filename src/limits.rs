@@ -1,0 +1,162 @@
+use rune_json::Node;
+use rune_time::parse_rfc3339;
+use std::{env, io::ErrorKind, process::Command};
+
+const COMMAND_NOT_FOUND: i32 = 127;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Session,
+    Weekly,
+    Monthly,
+    Other,
+}
+
+#[derive(Clone, Debug)]
+pub struct Window {
+    pub id: String,
+    pub kind: Kind,
+    pub label: String,
+    pub used: f64,
+    pub resets_at: Option<i64>,
+    pub minutes: Option<f64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Account {
+    pub id: String,
+    pub driver: String,
+    pub name: Option<String>,
+    pub plan: Option<String>,
+    pub checked_at: i64,
+    pub windows: Vec<Window>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    NotInstalled,
+    NotRunning,
+    NoLimits,
+    Unreadable,
+}
+
+pub fn read() -> Result<Vec<Account>, Failure> {
+    let home = env::home_dir().ok_or(Failure::NotInstalled)?;
+    let output = Command::new(home.join(".t3/bin/t3"))
+        .args(["usage", "limits"])
+        .output()
+        .map_err(|error| match error.kind() {
+            ErrorKind::NotFound => Failure::NotInstalled,
+            _ => Failure::Unreadable,
+        })?;
+    if output.status.success() {
+        str::from_utf8(&output.stdout)
+            .ok()
+            .and_then(parse)
+            .ok_or(Failure::Unreadable)
+    } else if output.status.code() == Some(COMMAND_NOT_FOUND) {
+        Err(Failure::NotInstalled)
+    } else if String::from_utf8_lossy(&output.stderr).contains("requires a running T3 Code") {
+        Err(Failure::NotRunning)
+    } else {
+        Err(Failure::Unreadable)
+    }
+}
+
+pub fn parse(json: &str) -> Option<Vec<Account>> {
+    let document = rune_json::parse(json).ok()?;
+    let accounts = document.root().get("accounts")?.iter_array()?;
+    Some(accounts.filter_map(account).collect())
+}
+
+fn account(node: Node) -> Option<Account> {
+    let limits = node.get("limits")?;
+    Some(Account {
+        id: text(node, "id")?,
+        driver: text(node, "driver")?,
+        name: text(node, "displayName").filter(|name| !name.contains('@')),
+        plan: text(node, "plan"),
+        checked_at: time(limits, "checkedAt")?,
+        windows: limits
+            .get("windows")?
+            .iter_array()?
+            .filter_map(window)
+            .collect(),
+    })
+}
+
+fn window(node: Node) -> Option<Window> {
+    Some(Window {
+        id: text(node, "id")?,
+        kind: match node.get("kind")?.as_str()? {
+            "session" => Kind::Session,
+            "weekly" => Kind::Weekly,
+            "monthly" => Kind::Monthly,
+            _ => Kind::Other,
+        },
+        label: text(node, "label")?,
+        used: node.get("usedPercent")?.as_f64()?.clamp(0.0, 100.0),
+        resets_at: time(node, "resetsAt"),
+        minutes: node
+            .get("windowDurationMins")
+            .and_then(Node::as_f64)
+            .filter(|minutes| *minutes > 0.0),
+    })
+}
+
+fn text(node: Node, key: &str) -> Option<String> {
+    node.get(key)?.as_str().map(str::to_owned)
+}
+
+fn time(node: Node, key: &str) -> Option<i64> {
+    let time = parse_rfc3339(node.get(key)?.as_str()?).ok()?;
+    i64::try_from(time.to_unix_nanos().ok()? / 1_000_000).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_is_read_without_the_email() {
+        let json = r#"{ "accounts": [
+            { "id": "env:codex", "driver": "codex" },
+            {
+                "id": "env:claudeAgent",
+                "driver": "claudeAgent",
+                "displayName": "someone@example.com",
+                "email": "someone@example.com",
+                "plan": null,
+                "limits": {
+                    "checkedAt": "2026-12-26T08:56:00.000Z",
+                    "windows": [
+                        { "id": "seven_day", "kind": "weekly", "label": "Weekly", "usedPercent": 36, "resetsAt": "2026-12-26T09:56:00.000Z", "windowDurationMins": 10080 },
+                        { "id": "extra", "kind": "new", "label": "Extra", "usedPercent": 120 }
+                    ]
+                }
+            }
+        ] }"#;
+        let accounts = parse(json).unwrap();
+        assert!(!format!("{accounts:?}").contains('@'));
+
+        let [account] = &accounts[..] else {
+            panic!("{accounts:?}")
+        };
+        let [weekly, extra] = &account.windows[..] else {
+            panic!("{account:?}")
+        };
+        assert_eq!(weekly.kind, Kind::Weekly);
+        assert_eq!(weekly.used, 36.0);
+        assert_eq!(weekly.minutes, Some(10_080.0));
+        assert_eq!(weekly.resets_at, Some(account.checked_at + 3_600_000));
+        assert_eq!(extra.kind, Kind::Other);
+        assert_eq!(extra.used, 100.0);
+        assert_eq!((extra.resets_at, extra.minutes), (None, None));
+    }
+
+    #[test]
+    fn other_output_is_refused() {
+        assert!(parse("Usage requires a running T3 Code server.").is_none());
+        assert!(parse(r#"{ "error": "unavailable" }"#).is_none());
+    }
+}

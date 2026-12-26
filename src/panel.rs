@@ -1,0 +1,368 @@
+use crate::{
+    State,
+    brand::Brand,
+    limits::Failure,
+    usage::{self, Limit, MINUTE, Part, Section, Severity, span},
+};
+use rune::{Color, Cx, El, Icon, ScrollSpec, SystemMaterial, TextStyle, col, el, icon, row, text};
+
+pub const WIDTH: f32 = 360.0;
+pub const RADIUS: f32 = 16.0;
+
+const BODY: TextStyle = TextStyle::new(13.0, 400.0).lh(16.9);
+const BUTTON: TextStyle = TextStyle::new(13.0, 500.0).lh(16.9);
+const HEADING: TextStyle = TextStyle::new(14.0, 600.0).lh(18.2);
+const SMALL: TextStyle = TextStyle::new(12.0, 400.0).lh(15.6);
+const FIGURE: TextStyle = TextStyle::new(12.0, 600.0).lh(15.6).features("'tnum' 1");
+const VALUE: TextStyle = TextStyle::new(15.0, 600.0).lh(19.5).features("'tnum' 1");
+
+const STALE_AFTER: i64 = 15 * MINUTE;
+const COLUMNS: usize = 3;
+
+static DOTS: Icon = Icon::svg(
+    "dots",
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="3" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="13" cy="8" r="1.3"/></svg>"#,
+);
+
+struct Theme {
+    dark: bool,
+    ink: Color,
+    soft: Color,
+    track: Color,
+    line: Color,
+    hover: Color,
+    short: Color,
+    out: Color,
+    surface: Color,
+    edge: Color,
+    on_ink: Color,
+}
+
+impl Theme {
+    fn new(dark: bool) -> Self {
+        let ink = Color::srgb(if dark { 0xf2f2f4 } else { 0x1b1b1d });
+        let pick = |on_dark, on_light| if dark { on_dark } else { on_light };
+        let shade = |alpha| if dark { Color::WHITE } else { Color::BLACK }.alpha(alpha);
+        Self {
+            dark,
+            ink,
+            soft: ink.alpha(pick(0.66, 0.68)),
+            track: ink.alpha(pick(0.14, 0.13)),
+            line: shade(0.1),
+            hover: shade(pick(0.1, 0.07)),
+            short: Color::srgb(if dark { 0xffb340 } else { 0xb86200 }),
+            out: Color::srgb(if dark { 0xff776b } else { 0xc92324 }),
+            surface: if dark {
+                Color::srgb(0x242529).alpha(0.84)
+            } else {
+                Color::srgb(0xf7f7f9).alpha(0.88)
+            },
+            edge: Color::WHITE.alpha(pick(0.2, 0.7)),
+            on_ink: Color::srgb(if dark { 0x1b1b1d } else { 0xffffff }),
+        }
+    }
+}
+
+pub fn title<'a>(section: &Section<'a>) -> &'a str {
+    let name = section
+        .accounts
+        .iter()
+        .find_map(|account| account.name.as_deref());
+    Brand::of(section.driver).map_or_else(|| name.unwrap_or(section.driver), |brand| brand.name)
+}
+
+pub fn view(state: &State, cx: &mut Cx<State>) -> El {
+    let theme = Theme::new(cx.system_dark());
+    let now = cx.unix_ms();
+    cx.wake_at_unix(now + MINUTE);
+    let checked_at = state
+        .accounts
+        .iter()
+        .map(|account| account.checked_at)
+        .max();
+    let sections = usage::sections(&state.accounts, now);
+    let mut panel = col()
+        .key("panel")
+        .role("dialog")
+        .label("t3-usage")
+        .w(WIDTH)
+        .radius(RADIUS)
+        .fill(theme.surface)
+        .border(0.5, theme.edge);
+    if let Some(max_height) = state.max_height {
+        panel = panel.max_h(max_height);
+    }
+    if let Some(failure) = state.failure {
+        panel = panel.child(notice(failure, &theme));
+        if !sections.is_empty() {
+            panel = panel.child(line(&theme).key("divider"));
+        }
+    }
+    if !sections.is_empty() {
+        let accounts = sections.iter().map(|section| {
+            let oldest = section
+                .accounts
+                .iter()
+                .map(|account| account.checked_at)
+                .min();
+            let stale =
+                oldest.filter(|at| checked_at.is_some_and(|newest| newest - at > STALE_AFTER));
+            account(
+                section,
+                stale.map(|at| now - at),
+                state.failure.is_some(),
+                &theme,
+            )
+        });
+        panel = panel.child(
+            col()
+                .key("limits")
+                .shrink()
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .scroll_edge_fade(24.0)
+                .child(
+                    col()
+                        .px(20.0)
+                        .pt(22.0)
+                        .pb(24.0)
+                        .gap(36.0)
+                        .children(accounts),
+                ),
+        );
+    }
+    let status = match checked_at {
+        Some(at) => checked(now - at),
+        None if state.failure.is_none() => "Checking…".into(),
+        None => String::new(),
+    };
+    el().radius(RADIUS)
+        .system_material(SystemMaterial::Popover)
+        .child(
+            panel
+                .child(line(&theme).key("rule"))
+                .child(footer(status, &theme)),
+        )
+}
+
+fn footer(status: String, theme: &Theme) -> El {
+    row()
+        .key("footer")
+        .h(44.0)
+        .pl(20.0)
+        .pr(14.0)
+        .items_center()
+        .child(text(status).font(SMALL).color(theme.soft))
+        .child(el().grow(1.0))
+        .child(
+            row()
+                .key("settings")
+                .role("button")
+                .label("Settings")
+                .size(28.0, 28.0)
+                .center()
+                .radius(6.0)
+                .hover_group()
+                .hover(theme.hover)
+                .focus_ring(2.0, -1.0, theme.ink)
+                .on_press(State::open_menu)
+                .child(icon(&DOTS, 16.0).color(theme.soft).group_color(theme.ink)),
+        )
+}
+
+fn checked(age: i64) -> String {
+    format!("Checked {} ago", span(age))
+}
+
+fn line(theme: &Theme) -> El {
+    el().h(1.0).fill(theme.line)
+}
+
+pub fn message(failure: Failure) -> [&'static str; 3] {
+    match failure {
+        Failure::NotInstalled => [
+            "T3 Code isn’t installed",
+            "t3-usage reads its limits.",
+            "Get T3 Code",
+        ],
+        Failure::NotRunning => [
+            "T3 Code isn’t running",
+            "Open it to update.",
+            "Open T3 Code",
+        ],
+        Failure::NoLimits => [
+            "No limits yet",
+            "T3 Code hasn’t reported any.",
+            "Open T3 Code",
+        ],
+        Failure::Unreadable => [
+            "Can’t read T3 Code’s limits",
+            "Check that it’s up to date.",
+            "Open T3 Code",
+        ],
+    }
+}
+
+fn notice(failure: Failure, theme: &Theme) -> El {
+    let [title, hint, action] = message(failure);
+    row()
+        .key("notice")
+        .px(20.0)
+        .py(18.0)
+        .gap(12.0)
+        .items_center()
+        .child(
+            col()
+                .grow(1.0)
+                .gap(2.0)
+                .child(text(title).font(HEADING).color(theme.ink))
+                .child(text(hint).font(SMALL).color(theme.soft).wrap()),
+        )
+        .child(
+            row()
+                .key("open")
+                .role("button")
+                .px(12.0)
+                .py(6.0)
+                .radius(6.0)
+                .fill(theme.ink)
+                .focus_ring(2.0, 2.0, theme.ink)
+                .on_press(State::open_t3_code)
+                .child(text(action).font(BUTTON).color(theme.on_ink)),
+        )
+}
+
+fn account(section: &Section, stale: Option<i64>, closed: bool, theme: &Theme) -> El {
+    let brand = Brand::of(section.driver);
+    let color = brand.map_or(theme.ink, |brand| brand.color(theme.dark));
+    let count = section.accounts.len();
+    let aside = stale
+        .map(checked)
+        .or_else(|| (count > 1).then(|| format!("{count} subscriptions")));
+    let dim = closed || stale.is_some();
+    col()
+        .gap(20.0)
+        .child(
+            row()
+                .mb(-6.0)
+                .gap(8.0)
+                .items_center()
+                .children(brand.map(|brand| icon(&brand.logo, 16.0).color(color)))
+                .child(
+                    text(title(section))
+                        .font(HEADING)
+                        .color(color)
+                        .role("heading"),
+                )
+                .child(el().grow(1.0))
+                .children(aside.map(|aside| text(aside).font(SMALL).color(theme.soft))),
+        )
+        .children(section.limits.iter().map(|item| limit(item, dim, theme)))
+}
+
+fn limit(limit: &Limit, dim: bool, theme: &Theme) -> El {
+    let count = limit.parts.len();
+    let split = count > 1;
+    let reset = limit
+        .parts
+        .iter()
+        .flatten()
+        .next()
+        .and_then(|part| part.reset.as_deref());
+    let value = if limit.severity == Severity::Out {
+        theme.out
+    } else {
+        theme.ink
+    };
+    let columns = count.min(COLUMNS);
+    let cells = limit.parts.iter().enumerate().map(|(index, part)| {
+        let label = if split {
+            format!("{}, subscription {} of {count}", limit.label, index + 1)
+        } else {
+            limit.label.clone()
+        };
+        cell(part.as_ref(), label, columns, dim, theme)
+    });
+    col()
+        .gap(8.0)
+        .child(
+            row()
+                .gap(8.0)
+                .items_baseline()
+                .child(text(limit.label.as_str()).font(BODY).color(theme.ink))
+                .children(
+                    reset
+                        .filter(|_| !split)
+                        .map(|reset| text(reset).font(SMALL).color(theme.soft)),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    row()
+                        .gap(3.6)
+                        .items_baseline()
+                        .child(text(format!("{}%", limit.left)).font(VALUE).color(value))
+                        .child(text("left").font(SMALL).color(theme.soft)),
+                ),
+        )
+        .child(el().equal_columns(columns).gaps(12.0, 4.0).children(cells))
+}
+
+fn cell(part: Option<&Part>, label: String, columns: usize, dim: bool, theme: &Theme) -> El {
+    let Some(part) = part else {
+        return col()
+            .child(el().h(5.0))
+            .child(text("Not reported").font(SMALL).color(theme.soft).mt(8.0));
+    };
+    let fade = if dim { 0.5 } else { 1.0 };
+    let fill = if part.severity == Severity::Short {
+        theme.short.alpha(fade)
+    } else {
+        theme.ink.alpha(0.62 * fade)
+    };
+    let left = f64::from(part.left);
+    let spoken = match &part.reset {
+        Some(reset) => format!("{left}% left, {reset}"),
+        None => format!("{left}% left"),
+    };
+    let bar = el()
+        .role("meter")
+        .label(label)
+        .range_value(left, 0.0, 100.0)
+        .a11y_value(spoken)
+        .h(5.0)
+        .radius(3.0)
+        .fill(theme.track.alpha(theme.track.a * fade))
+        .clip_rounded(3.0)
+        .child(
+            el().w_frac(part.left as f32 / 100.0)
+                .h(5.0)
+                .radius(3.0)
+                .fill(fill),
+        );
+    let note = |content: &str| text(content).font(SMALL).color(theme.ink).wrap();
+    let split = columns > 1;
+    let mut cell = col().child(bar);
+    if split {
+        let figure = if part.severity == Severity::Out {
+            theme.out
+        } else {
+            theme.ink
+        };
+        cell = cell.child(
+            if columns < COLUMNS { row() } else { col() }
+                .mt(8.0)
+                .gaps(0.0, 6.3)
+                .child(text(format!("{}%", part.left)).font(FIGURE).color(figure))
+                .children(
+                    part.reset
+                        .as_deref()
+                        .map(|reset| text(reset).font(SMALL).color(theme.soft)),
+                ),
+        );
+    }
+    let runs_out = part.runs_out.as_deref();
+    cell.children(runs_out.map(|runs_out| match split {
+        true => note(runs_out).mt(2.0),
+        false => note(&format!("{runs_out} at this pace")).mt(8.0),
+    }))
+}
