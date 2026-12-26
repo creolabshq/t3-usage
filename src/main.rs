@@ -361,7 +361,12 @@ fn app() -> App<State> {
         .window_options(
             WindowOptions::launcher_panel()
                 .linux(|linux| linux.skip_taskbar(true))
-                .macos(|macos| macos.corner_radius(panel::RADIUS).shadow(true)),
+                .macos(|macos| {
+                    macos
+                        .corner_radius(panel::RADIUS)
+                        .shadow(true)
+                        .nonactivating_panel(cfg!(target_os = "macos"))
+                }),
         )
         .accessory()
         .keep_running()
