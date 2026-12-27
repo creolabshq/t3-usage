@@ -7,6 +7,7 @@ publish = false
 
 [features]
 devtools = ["rune/devtools", "rune/png"]
+distribution = []
 
 [dependencies]
 rune-json = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
@@ -25,5 +26,11 @@ rune-xkb = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d6
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["aat", "metal-backend"] }
+rune-base64 = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 rune-objc = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["app-kit"] }
 rune-shell = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["ed25519", "in-app", "net"] }
+
+[dev-dependencies]
+rune-base64 = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["manifest-sign"] }

@@ -1,0 +1,38 @@
+#!/bin/bash
+set -Eeuo pipefail
+trap 'echo "Bundle check failed on line $LINENO" >&2' ERR
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+app=${1:-"$root/target/t3-usage Dev.app"}
+case $(basename "$app") in
+    "t3-usage.app") id=com.joancaron.t3-usage ;;
+    "t3-usage Dev.app") id=com.joancaron.t3-usage.dev ;;
+    *)
+        echo "Expected t3-usage.app or t3-usage Dev.app, got $app" >&2
+        exit 1
+        ;;
+esac
+binary="$app/Contents/MacOS/t3-usage"
+property() { plutil -extract "$1" raw "$app/Contents/Info.plist"; }
+
+[ "$(uname -m)" = arm64 ]
+[ "$(lipo -archs "$binary")" = arm64 ]
+[ "$(property CFBundleExecutable)" = t3-usage ]
+[ "$(property CFBundleIdentifier)" = "$id" ]
+[ "$(property CFBundleIconFile)" = icon.icns ]
+[ "$(property LSMinimumSystemVersion)" = 15.0 ]
+[ "$(property LSUIElement)" = true ]
+for file in assets/icon.icns LICENSE THIRD_PARTY_NOTICES.md; do
+    cmp "$root/$file" "$app/Contents/Resources/$(basename "$file")"
+done
+[ "$(vtool -show-build "$binary" | awk '$1 == "minos" {print $2}')" = 15.0 ]
+[ "$(find "$app" -type f \( -perm -100 -o -perm -010 -o -perm -001 \))" = "$binary" ]
+otool -L "$binary" | awk '
+    NR > 1 && $1 !~ /^\/(System\/Library|usr\/lib)\// { print "Unexpected library:", $1; exit 1 }
+    END { if (NR < 2) exit 1 }
+'
+
+codesign --verify --deep --strict --verbose=2 "$app"
+codesign --display --verbose=2 "$app" 2>&1 | grep -E '^CodeDirectory .*flags=.*[(,]runtime[,)]'
+entitlements=$(codesign --display --entitlements - "$app")
+[ -z "$entitlements" ]
