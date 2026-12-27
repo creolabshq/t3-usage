@@ -90,11 +90,11 @@ t3-usage has its own Ed25519 key. Do not use the key of another app.
    ```
 
 3. Save `t3-usage-update.seed` in 1Password as **t3-usage update signing seed**.
-4. Add the seed as a secret and the public key as a variable.
+4. Add the seed as a secret and the public key as a variable. When `gh` asks for the variable, paste the `public_key_base64` value that `keygen` printed.
 
    ```sh
    gh secret set UPDATE_SIGNING_SEED --env release -R creolabshq/t3-usage < t3-usage-update.seed
-   gh variable set UPDATE_PUBLIC_KEY -R creolabshq/t3-usage --body <public_key_base64>
+   gh variable set UPDATE_PUBLIC_KEY -R creolabshq/t3-usage
    ```
 
 5. Delete `t3-usage-update.seed`.
