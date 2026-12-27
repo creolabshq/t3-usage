@@ -288,7 +288,7 @@ jobs:
         run: |
           mkdir published
           for file in "$DMG" "$ZIP" SHA256SUMS latest.json; do
-            curl -fsSL --retry 5 --retry-all-errors -o "published/$file" "$DOWNLOAD_URL/$file"
+            curl -fsSL --max-time 300 --retry 5 --retry-all-errors -o "published/$file" "$DOWNLOAD_URL/$file"
           done
           VERIFY_MANIFEST="$PWD/build/verify-manifest" scripts/check-release published
       - name: Mark the release latest
@@ -298,7 +298,7 @@ jobs:
           gh release edit "$TAG" --latest
           for file in "$DMG" latest.json; do
             for attempt in 1 2 3 4 5 6; do
-              location=$(curl -sS -o /dev/null -w '%{redirect_url}' "$LATEST_URL/$file" || true)
+              location=$(curl -sS --max-time 30 -o /dev/null -w '%{redirect_url}' "$LATEST_URL/$file" || true)
               [ "$location" = "$DOWNLOAD_URL/$file" ] && continue 2
               sleep 10
             done

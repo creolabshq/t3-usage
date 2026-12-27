@@ -110,7 +110,7 @@ On Windows and Ubuntu, **Open at login** starts the `t3-usage` program you ran, 
 
 On Ubuntu, `libxkbcommon-x11-0` lets the panel open in the corner of the screen and stay out of the dock. Without it, the desktop chooses the place, and the dock shows t3-usage while the panel is open.
 
-To make an app bundle for macOS, run `scripts/bundle`, then open `target/t3-usage Dev.app`. It has its own settings, runs beside the downloaded app and never updates itself.
+To make an app bundle on a Mac with Apple Silicon, run `scripts/bundle`, then open `target/t3-usage Dev.app`. It has its own settings, runs beside the downloaded app and never updates itself.
 
 ## Development
 

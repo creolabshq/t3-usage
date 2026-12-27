@@ -109,7 +109,7 @@ Installed copies accept only updates signed with this key. If the seed is lost, 
    gh workflow run release.yml -R creolabshq/t3-usage -f bump=patch -f notes="$(cat notes.md)"
    ```
 
-2. When the **sign** job waits, open the run in **Actions** and approve the `release` environment.
+2. When the **sign** job waits, open the run in **Actions** and approve the `release` environment. Do not merge into `main` until the workflow ends: if a workflow file changes in between, GitHub refuses the release.
 3. When the workflow is green, the release is latest. Installed copies find it within an hour.
 
 ### If a release stops
@@ -119,7 +119,7 @@ Published files cannot be replaced. To fix a bad release, publish a higher versi
 | Where it stops | Result | Next step |
 | --- | --- | --- |
 | Build, sign or check | Nothing is published. | Fix the cause and start the workflow again. |
-| Upload | A draft can remain. The latest release does not change. | Delete the draft with `gh release delete vX.Y.Z -R creolabshq/t3-usage`, then start again. |
+| Upload | A draft can remain. The latest release does not change. | If there is a draft, delete it with `gh release delete vX.Y.Z -R creolabshq/t3-usage`. Then start again. |
 | Check of the published files | The release is public but not latest. | Publish a higher version with the fix. |
 | Check of the latest links | The release is latest, but a link does not lead to it yet. | Open the links. If one still fails, publish a higher version. |
 
