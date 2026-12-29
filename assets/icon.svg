@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <path id="tile" d="M383.4 100L640.6 100C722.2 100 763 100 799.8 112.1L806.9 113.9C854.9 131.3 892.7 169.1 910.1 217.1C924 261 924 301.8 924 383.4L924 640.6C924 722.2 924 763 911.9 799.8L910.1 806.9C892.7 854.9 854.9 892.7 806.9 910.1C763 924 722.2 924 640.6 924L383.4 924C301.8 924 261 924 224.2 911.9L217.1 910.1C169.1 892.7 131.3 854.9 113.9 806.9C100 763 100 722.2 100 640.6L100 383.4C100 301.8 100 261 112.1 224.2L113.9 217.1C131.3 169.1 169.1 131.3 217.1 113.9C261 100 301.8 100 383.4 100Z"/>
+    <clipPath id="inside"><use href="#tile"/></clipPath>
+    <linearGradient id="surface" x2="0" y2="1">
+      <stop stop-color="#323236"/>
+      <stop offset="1" stop-color="#19191b"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".28"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity=".06"/>
+    </linearGradient>
+    <filter id="shadow" color-interpolation-filters="sRGB">
+      <feDropShadow dy="10" stdDeviation="12" flood-opacity=".32"/>
+    </filter>
+  </defs>
+  <use href="#tile" fill="url(#surface)" filter="url(#shadow)"/>
+  <use href="#tile" fill="none" stroke="url(#edge)" stroke-width="8" clip-path="url(#inside)"/>
+  <g fill="#fff">
+    <rect x="222" y="222" width="60" height="156" rx="23" fill="#58cf86"/>
+    <rect x="326" y="222" width="60" height="156" rx="23" fill="#58cf86"/>
+    <rect x="430" y="222" width="60" height="156" rx="23" fill="#58cf86"/>
+    <rect x="534" y="222" width="60" height="156" rx="23" fill="#58cf86"/>
+    <rect x="638" y="222" width="60" height="156" rx="23" fill="#58cf86"/>
+    <rect x="742" y="222" width="60" height="156" rx="23" opacity=".13"/>
+    <rect x="222" y="434" width="60" height="156" rx="23" fill="#ffb340"/>
+    <rect x="326" y="434" width="60" height="156" rx="23" fill="#ffb340"/>
+    <rect x="430" y="434" width="60" height="156" rx="23" fill="#ffb340"/>
+    <rect x="534" y="434" width="60" height="156" rx="23" opacity=".13"/>
+    <rect x="638" y="434" width="60" height="156" rx="23" opacity=".13"/>
+    <rect x="742" y="434" width="60" height="156" rx="23" opacity=".13"/>
+    <rect x="222" y="646" width="60" height="156" rx="23" fill="#ff776b"/>
+    <rect x="326" y="646" width="60" height="156" rx="23" opacity=".13"/>
+    <rect x="430" y="646" width="60" height="156" rx="23" opacity=".13"/>
+    <rect x="534" y="646" width="60" height="156" rx="23" opacity=".13"/>
+    <rect x="638" y="646" width="60" height="156" rx="23" opacity=".13"/>
+    <rect x="742" y="646" width="60" height="156" rx="23" opacity=".13"/>
+  </g>
+</svg>

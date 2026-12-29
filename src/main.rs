@@ -11,6 +11,8 @@ mod menu_bar;
 mod panel;
 mod sample;
 mod strip;
+#[cfg(target_os = "macos")]
+mod updates;
 mod usage;
 #[cfg(target_os = "linux")]
 mod x11;
@@ -39,7 +41,11 @@ use std::{
 use strip::Reading;
 use usage::{STALE_AFTER, Severity};
 
-const ID: &str = "com.joancaron.t3-usage.dev";
+const ID: &str = if cfg!(feature = "distribution") {
+    "com.joancaron.t3-usage"
+} else {
+    "com.joancaron.t3-usage.dev"
+};
 const NAME: &str = "t3-usage";
 const PERCENTAGES: &str = "show_percentages";
 const APPEARANCE: &str = "appearance";
@@ -80,6 +86,8 @@ struct State {
     text_scale: Cell<Option<f32>>,
     zoom: Option<f32>,
     desktop: Option<Desktop>,
+    #[cfg(target_os = "macos")]
+    updates: updates::Updates,
 }
 
 struct Desktop {
@@ -170,11 +178,16 @@ impl State {
         let percentages = cfg!(target_os = "macos").then(|| {
             PopupItem::new("percentages", "Show percentages").checked(!self.hide_percentages)
         });
+        #[cfg(target_os = "macos")]
+        let update = self.updates.item();
+        #[cfg(not(target_os = "macos"))]
+        let update = None;
         let menu = PopupMenu::new()
             .items(percentages)
             .submenu("Appearance", PopupMenu::new().items(schemes))
             .item(PopupItem::new("login", "Open at login").checked(self.open_at_login))
             .separator()
+            .items(update)
             .item(PopupItem::new("open", "Open T3 Code"))
             .item(PopupItem::new("quit", "Quit t3-usage"));
         tx.popup_menu(
@@ -183,6 +196,8 @@ impl State {
             |state: &mut Self, picked, tx| match picked {
                 Some("percentages") => state.toggle_percentages(),
                 Some("login") => state.request(Request::OpenAtLogin(!state.open_at_login)),
+                #[cfg(target_os = "macos")]
+                Some("update") => state.updates.accept(tx),
                 Some("open") => state.open_t3_code(tx),
                 Some("quit") => tx.quit(),
                 Some(name) => state.set_scheme(name, tx),
@@ -545,6 +560,8 @@ fn app() -> App<State> {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    updates::apply_if_asked();
     let app = app();
     if rune::is_headless() {
         return app.run();
@@ -613,6 +630,8 @@ fn main() {
             prefs,
             requests,
         }),
+        #[cfg(target_os = "macos")]
+        updates: updates::Updates::start(handle.clone()),
         ..State::default()
     };
     thread::spawn(move || {

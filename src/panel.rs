@@ -291,7 +291,7 @@ fn menu_item(item: &PopupItem, theme: &Theme) -> El {
         .on_press(move |_: &mut State, tx: &mut Tx| tx.resolve_popup_menu(Some(&id)))
         .child(text(item.title()).font(BODY).color(theme.ink));
     let choice = match item.id() {
-        "open" | "quit" => choice.role("menuitem"),
+        "update" | "open" | "quit" => choice.role("menuitem"),
         "percentages" | "login" => choice.role("menuitemcheckbox").checked(item.is_checked()),
         _ => choice.role("menuitemradio").checked(item.is_checked()),
     };

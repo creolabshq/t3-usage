@@ -22,6 +22,9 @@ jobs:
           cache-bin: false
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - run: scripts/test-next-version
+      - run: scripts/bundle
+      - run: scripts/check-bundle
 
   linux:
     runs-on: ubuntu-latest
