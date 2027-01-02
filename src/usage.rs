@@ -400,7 +400,7 @@ mod tests {
         };
         let accounts = [
             named("codex", "Work"),
-            named("grok", "beta"),
+            named("other", "beta"),
             named("claudeAgent", "Personal"),
         ];
         let sections = sections(&accounts, now());

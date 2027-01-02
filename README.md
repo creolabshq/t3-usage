@@ -128,4 +128,4 @@ To publish a version, see [Release t3-usage](docs/releasing.md).
 
 ## License
 
-[MIT](LICENSE). The app is built with [Rune](https://github.com/anomalyco/rune), and the provider logos come from [Lobe Icons](https://github.com/lobehub/lobe-icons). See [third-party notices](THIRD_PARTY_NOTICES.md). Product names and logos belong to their owners.
+[MIT](LICENSE). The app is built with [Rune](https://github.com/anomalyco/rune), and the provider logos come from [Lobe Icons](https://github.com/lobehub/lobe-icons) and [T3 Code](https://github.com/pingdotgg/t3code). See [third-party notices](THIRD_PARTY_NOTICES.md). Product names and logos belong to their owners.

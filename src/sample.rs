@@ -18,6 +18,7 @@ pub const SCENES: &[Scene] = &[
         state.failure = Some(Failure::NotInstalled);
     }),
     ("many", |state| state.accounts = many()),
+    ("providers", |state| state.accounts = providers()),
 ];
 
 pub fn session(left: u8, resets_in: i64) -> Window {
@@ -142,4 +143,24 @@ fn many() -> Vec<Account> {
         ..account("grok", 1, 45, [weekly(100, 9000)])
     });
     accounts
+}
+
+fn providers() -> Vec<Account> {
+    [
+        "acpRegistry",
+        "antigravity",
+        "claudeAgent",
+        "codex",
+        "cursor",
+        "fx",
+        "githubCopilot",
+        "grok",
+        "kiro",
+        "muse",
+        "opencode",
+        "pi",
+    ]
+    .into_iter()
+    .map(|driver| account(driver, 1, 5, [weekly(72, 6000)]))
+    .collect()
 }
