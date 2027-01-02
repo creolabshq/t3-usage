@@ -1,5 +1,6 @@
 use crate::{
     State,
+    brand::Brand,
     limits::{Account, Failure, Kind, Window},
     now,
     usage::MINUTE,
@@ -18,6 +19,7 @@ pub const SCENES: &[Scene] = &[
         state.failure = Some(Failure::NotInstalled);
     }),
     ("many", |state| state.accounts = many()),
+    ("providers", |state| state.accounts = providers()),
 ];
 
 pub fn session(left: u8, resets_in: i64) -> Window {
@@ -142,4 +144,10 @@ fn many() -> Vec<Account> {
         ..account("grok", 1, 45, [weekly(100, 9000)])
     });
     accounts
+}
+
+fn providers() -> Vec<Account> {
+    Brand::drivers()
+        .map(|driver| account(driver, 1, 5, [weekly(72, 6000)]))
+        .collect()
 }
