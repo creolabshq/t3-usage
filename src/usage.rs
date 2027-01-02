@@ -52,11 +52,23 @@ pub struct Part {
 
 impl<'a> Section<'a> {
     pub fn title(&self) -> &'a str {
-        let name = self
+        let first = self
             .accounts
             .iter()
             .find_map(|account| account.name.as_deref());
-        Brand::of(self.driver).map_or_else(|| name.unwrap_or(self.driver), |brand| brand.name)
+        let Some(brand) = Brand::of(self.driver) else {
+            return first.unwrap_or(self.driver);
+        };
+        if brand.keep_reported_name
+            && let Some(name) = first
+            && self
+                .accounts
+                .iter()
+                .all(|account| account.name.as_deref() == Some(name))
+        {
+            return name;
+        }
+        brand.name
     }
 
     pub fn lowest(&self) -> Option<&Limit> {
@@ -406,6 +418,48 @@ mod tests {
         let sections = sections(&accounts, now());
         let titles = sections.iter().map(Section::title).collect::<Vec<_>>();
         assert_eq!(titles, ["beta", "Claude", "Codex"]);
+    }
+
+    #[test]
+    fn shared_and_renamed_drivers_keep_agreed_reported_names() {
+        let named = |driver, id, name: Option<&str>| Account {
+            name: name.map(str::to_owned),
+            ..account(driver, id, 5, [weekly(50, 3000)])
+        };
+        let title = |accounts: &[Account]| sections(accounts, now())[0].title().to_owned();
+
+        assert_eq!(title(&[named("cursor", 1, Some("Cursor"))]), "Cursor");
+        assert_eq!(
+            title(&[named("cursor", 1, Some("Grok Build"))]),
+            "Grok Build"
+        );
+        assert_eq!(title(&[named("cursor", 1, None)]), "Grok Build");
+        assert_eq!(
+            title(&[named("grok", 1, Some("Grok Build (legacy ACP)"))]),
+            "Grok Build (legacy ACP)"
+        );
+        assert_eq!(title(&[named("acpRegistry", 1, Some("Devin"))]), "Devin");
+        assert_eq!(
+            title(&[
+                named("acpRegistry", 1, Some("Devin")),
+                named("acpRegistry", 2, Some("Devin")),
+            ]),
+            "Devin"
+        );
+        assert_eq!(
+            title(&[
+                named("acpRegistry", 1, Some("Devin")),
+                named("acpRegistry", 2, Some("Goose")),
+            ]),
+            "ACP Registry"
+        );
+        assert_eq!(
+            title(&[
+                named("acpRegistry", 1, Some("Devin")),
+                named("acpRegistry", 2, None),
+            ]),
+            "ACP Registry"
+        );
     }
 
     #[test]

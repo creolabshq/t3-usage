@@ -1,5 +1,6 @@
 use crate::{
     State,
+    brand::Brand,
     limits::{Account, Failure, Kind, Window},
     now,
     usage::MINUTE,
@@ -146,21 +147,7 @@ fn many() -> Vec<Account> {
 }
 
 fn providers() -> Vec<Account> {
-    [
-        "acpRegistry",
-        "antigravity",
-        "claudeAgent",
-        "codex",
-        "cursor",
-        "fx",
-        "githubCopilot",
-        "grok",
-        "kiro",
-        "muse",
-        "opencode",
-        "pi",
-    ]
-    .into_iter()
-    .map(|driver| account(driver, 1, 5, [weekly(72, 6000)]))
-    .collect()
+    Brand::drivers()
+        .map(|driver| account(driver, 1, 5, [weekly(72, 6000)]))
+        .collect()
 }
